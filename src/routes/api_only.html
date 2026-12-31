@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Snatchr — API Only Mode</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #05050a;
+            --border: rgba(255, 255, 255, 0.09);
+            --text: #f4f4f8;
+            --muted: rgba(235, 235, 245, 0.55);
+            --violet: #8b5cf6;
+            --fuchsia: #d946ef;
+            --cyan: #22d3ee;
+            --amber: #fbbf24;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html { color-scheme: dark; }
+        body {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', system-ui, sans-serif;
+            overflow-x: hidden;
+        }
+        .aurora {
+            position: fixed; inset: 0; z-index: -2; overflow: hidden;
+            filter: blur(90px) saturate(140%);
+        }
+        .blob { position: absolute; border-radius: 50%; opacity: 0.45; }
+        .b1 { width: 44vw; height: 44vw; left: -10vw; top: -12vw; background: radial-gradient(circle, var(--violet), transparent 65%); animation: drift1 26s ease-in-out infinite alternate; }
+        .b2 { width: 38vw; height: 38vw; right: -8vw; top: 20vh; background: radial-gradient(circle, var(--fuchsia), transparent 65%); animation: drift2 32s ease-in-out infinite alternate; }
+        .b3 { width: 34vw; height: 34vw; left: 28vw; bottom: -14vw; background: radial-gradient(circle, var(--cyan), transparent 65%); animation: drift3 38s ease-in-out infinite alternate; }
+        @keyframes drift1 { to { transform: translate(9vw, 7vh) scale(1.15); } }
+        @keyframes drift2 { to { transform: translate(-7vw, -6vh) scale(0.9); } }
+        @keyframes drift3 { to { transform: translate(-5vw, -8vh) scale(1.2); } }
+        .grid-overlay {
+            position: fixed; inset: 0; z-index: -1; pointer-events: none;
+            background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+            background-size: 34px 34px;
+            mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, black 30%, transparent 100%);
+            -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, black 30%, transparent 100%);
+        }
+        .card {
+            position: relative;
+            width: 100%; max-width: 560px;
+            padding: 40px 36px;
+            border-radius: 24px;
+            border: 1px solid var(--border);
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            animation: rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+        }
+        .card::before {
+            content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
+            background: linear-gradient(120deg, rgba(139, 92, 246, 0.55), rgba(217, 70, 239, 0.18) 40%, rgba(34, 211, 238, 0.45));
+            -webkit-mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+            -webkit-mask-composite: xor;
+            mask-composite: exclude;
+            pointer-events: none;
+        }
+        @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+        .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
+        .brand-mark {
+            width: 48px; height: 48px; display: grid; place-items: center; font-size: 26px;
+            border-radius: 14px; border: 1px solid var(--border);
+            background: linear-gradient(160deg, rgba(139, 92, 246, 0.35), rgba(34, 211, 238, 0.15));
+            box-shadow: 0 0 28px rgba(139, 92, 246, 0.35);
+        }
+        .brand-name {
+            font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 26px; letter-spacing: 0.06em;
+            background: linear-gradient(90deg, #e9d5ff, #a5f3fc);
+            -webkit-background-clip: text; background-clip: text; color: transparent;
+        }
+        .badge {
+            display: inline-flex; align-items: center; gap: 8px;
+            padding: 8px 14px; border-radius: 999px; margin-bottom: 20px;
+            font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+            color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.35);
+            background: rgba(251, 191, 36, 0.08);
+        }
+        .badge-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+        p.lede { color: var(--muted); line-height: 1.6; margin-bottom: 26px; }
+        .endpoints { display: grid; gap: 10px; }
+        .endpoint {
+            display: flex; flex-direction: column; gap: 4px;
+            padding: 14px 16px; border-radius: 14px;
+            border: 1px solid var(--border); background: rgba(255, 255, 255, 0.03);
+            transition: border-color 0.2s ease, transform 0.2s ease;
+        }
+        .endpoint:hover { border-color: rgba(139, 92, 246, 0.5); transform: translateX(4px); }
+        .endpoint code { font-family: 'JetBrains Mono', monospace; font-size: 14px; color: #6ee7b7; }
+        .endpoint span { font-size: 13px; color: var(--muted); }
+        .hint { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
+        .hint code { font-family: 'JetBrains Mono', monospace; background: rgba(255, 255, 255, 0.08); padding: 2px 7px; border-radius: 6px; color: #e9d5ff; }
+        @media (prefers-reduced-motion: reduce) { .blob { animation: none; } }
+    </style>
+</head>
+<body>
+    <div class="aurora" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
+    <div class="grid-overlay" aria-hidden="true"></div>
+    <main class="card">
+        <div class="brand">
+            <div class="brand-mark">🎬</div>
+            <div class="brand-name">SNATCHR</div>
+        </div>
+        <div class="badge"><span class="badge-dot"></span>API-only mode</div>
+        <p class="lede">The web interface is disabled on this server, but the API is alive and kicking. Point your requests at these endpoints:</p>
+        <div class="endpoints">
+            <div class="endpoint"><code>POST /download</code><span>Download a video — JSON body with a url field</span></div>
+            <div class="endpoint"><code>GET /health</code><span>Check server health</span></div>
+            <div class="endpoint"><code>GET /files/{video_id}/{filename}</code><span>Fetch a downloaded file</span></div>
+        </div>
+        <div class="hint">Want the pretty version? Set <code>ENABLE_WEB_UI=true</code> and restart.</div>
+    </main>
+</body>
+</html>
