@@ -1,76 +1,86 @@
-use regex::Regex;
-use std::sync::LazyLock;
+use url::Url;
 
 /*
- * Cheap URL → platform video-id extraction for cache lookups.
+ * Cheap URL to platform ID extraction for cache lookups.
  *
  * Lets us serve a cached file without calling yt-dlp for metadata.
- * Patterns mirror the IDs yt-dlp typically uses for these hosts.
- * If extraction fails or disagrees, the normal metadata path still runs.
+ * Match the actual host and complete path components. A URL embedded in
+ * someone else's query string must never select a different cached file.
+ * Ambiguous links fall back to the normal metadata path.
  */
 
-static YOUTUBE_WATCH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)(?:youtube\.com|youtube-nocookie\.com)/watch\?(?:[^#]*&)?v=([A-Za-z0-9_-]{11})",
-    )
-    .unwrap()
-});
-static YOUTUBE_SHORTS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:youtube\.com|youtube-nocookie\.com)/shorts/([A-Za-z0-9_-]{11})").unwrap()
-});
-static YOUTUBE_EMBED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:youtube\.com|youtube-nocookie\.com)/embed/([A-Za-z0-9_-]{11})").unwrap()
-});
-static YOUTUBE_LIVE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:youtube\.com|youtube-nocookie\.com)/live/([A-Za-z0-9_-]{11})").unwrap()
-});
-static YOUTU_BE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)youtu\.be/([A-Za-z0-9_-]{11})").unwrap());
-static TIKTOK_VIDEO: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)tiktok\.com/(?:@[^/]+/)?video/(\d+)").unwrap());
-static VIMEO: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)vimeo\.com/(?:video/)?(\d+)").unwrap());
-static INSTAGRAM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)instagram\.com/(?:reel|p|tv)/([A-Za-z0-9_-]+)").unwrap());
-static TWITTER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(?:twitter|x)\.com/(?:i/web|[^/]+)/status/(\d+)").unwrap());
-static TWITCH_CLIP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:clips\.twitch\.tv/|twitch\.tv/[^/]+/clip/)([A-Za-z0-9_-]+)").unwrap()
-});
-static FACEBOOK_VIDEO: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)facebook\.com/.+/videos/(\d+)").unwrap());
-static FACEBOOK_WATCH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(?:facebook\.com/watch/?\?v=|fb\.watch/)(\d+)").unwrap());
-static FACEBOOK_REEL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)facebook\.com/reel/(\d+)").unwrap());
-static FACEBOOK_VIDEO_PHP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)facebook\.com/video\.php\?(?:[^#]*&)?v=(\d+)").unwrap());
+fn query_video_id(url: &Url) -> Option<String> {
+    let mut ids = url.query_pairs().filter(|(key, _)| key == "v");
+    let (_, id) = ids.next()?;
+    ids.next().is_none().then(|| id.into_owned())
+}
 
-/// Extracts a cache key (platform video id) from a URL, when the format is known.
-pub fn extract_cache_id(url: &str) -> Option<String> {
-    for re in [
-        &*YOUTUBE_WATCH,
-        &*YOUTUBE_SHORTS,
-        &*YOUTUBE_EMBED,
-        &*YOUTUBE_LIVE,
-        &*YOUTU_BE,
-        &*TIKTOK_VIDEO,
-        &*VIMEO,
-        &*INSTAGRAM,
-        &*TWITTER,
-        &*TWITCH_CLIP,
-        &*FACEBOOK_VIDEO,
-        &*FACEBOOK_WATCH,
-        &*FACEBOOK_REEL,
-        &*FACEBOOK_VIDEO_PHP,
-    ] {
-        if let Some(caps) = re.captures(url) {
-            if let Some(id) = caps.get(1) {
-                return Some(id.as_str().to_string());
+fn slug(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn numeric(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Extracts a cache key (platform video ID) from a URL, when the format is known.
+pub fn extract_cache_id(input: &str) -> Option<String> {
+    let url = Url::parse(input).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    let host = url.domain()?;
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let path = url.path().strip_prefix('/')?;
+    let parts: Vec<_> = path.strip_suffix('/').unwrap_or(path).split('/').collect();
+    let youtube_id = |id: &str| (id.len() == 11 && slug(id)).then(|| id.to_owned());
+
+    match (host, parts.as_slice()) {
+        ("youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtube-nocookie.com", path) => {
+            match path {
+                ["watch"] => youtube_id(&query_video_id(&url)?),
+                ["shorts" | "embed" | "live", id] => youtube_id(id),
+                _ => None,
             }
         }
+        ("youtu.be", [id]) => youtube_id(id),
+        ("tiktok.com" | "m.tiktok.com", [name, "video", id])
+            if name.starts_with('@') && numeric(id) =>
+        {
+            Some((*id).to_owned())
+        }
+        ("tiktok.com" | "m.tiktok.com", ["video", id])
+        | ("vimeo.com" | "player.vimeo.com", [id] | ["video", id])
+        | (
+            "x.com" | "twitter.com" | "mobile.twitter.com",
+            [_, "status", id] | ["i", "web", "status", id],
+        )
+        | ("facebook.com" | "m.facebook.com", [.., "videos", id] | ["reel", id])
+        | ("fb.watch", [id])
+            if numeric(id) =>
+        {
+            Some((*id).to_owned())
+        }
+        ("instagram.com", ["reel" | "p" | "tv", id])
+        | ("clips.twitch.tv", [id])
+        | ("twitch.tv", [_, "clip", id])
+            if slug(id) =>
+        {
+            Some((*id).to_owned())
+        }
+        ("facebook.com" | "m.facebook.com", ["watch" | "video.php"]) => {
+            let id = query_video_id(&url)?;
+            numeric(&id).then_some(id)
+        }
+        _ => None,
     }
-    None
 }
 
 #[cfg(test)]
@@ -138,6 +148,36 @@ mod tests {
         assert!(extract_cache_id("https://vm.tiktok.com/ZMabcdef/").is_none());
         assert!(extract_cache_id("https://example.com/video/123").is_none());
         assert!(extract_cache_id("not a url").is_none());
+    }
+
+    #[test]
+    fn avoids_false_hits_from_lookalikes_and_partial_ids() {
+        for url in [
+            "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
+            "https://example.org/?next=https://youtu.be/dQw4w9WgXcQ",
+            "https://example.org/youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ2",
+            "https://youtube.com/watch?v=dQw4w9WgXcQ&v=tCDvOQI3pco",
+            "https://x.com/someone/status/123abc",
+            "https://x.com/someone/status/123/video/2",
+            "https://vimeo.com/123/private",
+            "https://facebook.com/watch/?v=123%2Ffoo",
+            "ftp://youtu.be/dQw4w9WgXcQ",
+        ] {
+            assert_eq!(extract_cache_id(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn accepts_mobile_hosts_and_ignores_tracking_parameters() {
+        for url in [
+            "https://M.YouTube.com/watch?feature=share&v=dQw4w9WgXcQ#t=2",
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ?si=anything",
+            "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+        ] {
+            assert_eq!(extract_cache_id(url).as_deref(), Some("dQw4w9WgXcQ"));
+        }
     }
 
     #[test]
