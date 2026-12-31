@@ -1,5 +1,10 @@
-use crate::config::Config;
-use axum::response::Html;
+use crate::AppState;
+use axum::{
+    extract::State,
+    http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY},
+    response::{Html, IntoResponse, Response},
+};
+use uuid::Uuid;
 
 /*
  * HTTP handler for serving the download page.
@@ -7,35 +12,75 @@ use axum::response::Html;
  * Returns an HTML page with JavaScript functionality to make download requests.
  * Shows different content based on whether web UI is enabled or disabled.
  */
-
-#[axum::debug_handler]
-pub async fn download_page() -> Html<&'static str> {
-    let config = Config::from_env();
-
-    render_page(config.enable_web_ui)
+pub async fn download_page(State(state): State<AppState>) -> Response {
+    render_page(state.config.enable_web_ui)
 }
 
 // Embed both pages so local and Docker builds only need the server binary at runtime.
-fn render_page(enabled: bool) -> Html<&'static str> {
-    Html(if enabled {
-        include_str!("download.html")
+fn render_page(enabled: bool) -> Response {
+    let nonce = Uuid::new_v4().simple();
+    let policy = format!(
+        "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; \
+         script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:; \
+         media-src 'self'; connect-src 'self'"
+    );
+    let page = if enabled {
+        include_str!("download.html").replace("/* SNATCHR_JS */", include_str!("download.js"))
     } else {
-        include_str!("api_only.html")
-    })
+        include_str!("api_only.html").to_owned()
+    };
+
+    (
+        [
+            (CONTENT_SECURITY_POLICY, policy.as_str()),
+            (REFERRER_POLICY, "no-referrer"),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        Html(page.replace("__NONCE__", &nonce.to_string())),
+    )
+        .into_response()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::to_bytes;
 
-    #[test]
-    fn api_only_page_does_not_load_the_download_form_or_script() {
-        let Html(enabled) = render_page(true);
-        let Html(disabled) = render_page(false);
+    async fn body(response: Response) -> String {
+        let bytes = to_bytes(response.into_body(), 128 * 1024).await.unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn api_only_page_does_not_load_the_download_form_or_script() {
+        let enabled = body(render_page(true)).await;
+        let disabled = body(render_page(false)).await;
 
         assert!(enabled.contains(r#"id="downloadForm""#));
         assert!(disabled.contains("POST /download"));
         assert!(!disabled.contains("downloadForm"));
         assert!(!disabled.contains("<script"));
+    }
+
+    #[tokio::test]
+    async fn only_the_embedded_script_and_style_are_allowed() {
+        let response = render_page(true);
+        let policy = response.headers()[CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        let nonce = policy
+            .split("nonce-")
+            .nth(1)
+            .unwrap()
+            .split('\'')
+            .next()
+            .unwrap()
+            .to_owned();
+        assert_ne!(policy, render_page(true).headers()[CONTENT_SECURITY_POLICY]);
+        let html = body(response).await;
+        assert_eq!(html.matches(&format!(r#"nonce="{nonce}""#)).count(), 2);
+        assert!(html.contains("function init()"));
+        assert!(!html.contains("innerHTML"));
+        assert!(!html.contains("src=\"https://"));
     }
 }

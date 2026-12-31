@@ -3,17 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Snatchr — API Only Mode</title>
+    <title>Snatchr | API Only Mode</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-    <style>
+    <style nonce="__NONCE__">
         :root {
             --bg: #05050a;
             --border: rgba(255, 255, 255, 0.09);
             --text: #f4f4f8;
-            --muted: rgba(235, 235, 245, 0.55);
+            --muted: rgba(235, 235, 245, 0.72);
             --violet: #8b5cf6;
             --fuchsia: #d946ef;
             --cyan: #22d3ee;
@@ -78,7 +75,7 @@
             box-shadow: 0 0 28px rgba(139, 92, 246, 0.35);
         }
         .brand-name {
-            font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 26px; letter-spacing: 0.06em;
+            font-family: 'Space Grotesk', 'Avenir Next', system-ui, sans-serif; font-weight: 700; font-size: 26px; letter-spacing: 0.06em;
             background: linear-gradient(90deg, #e9d5ff, #a5f3fc);
             -webkit-background-clip: text; background-clip: text; color: transparent;
         }
@@ -103,7 +100,9 @@
         .endpoint span { font-size: 13px; color: var(--muted); }
         .hint { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         .hint code { font-family: 'JetBrains Mono', monospace; background: rgba(255, 255, 255, 0.08); padding: 2px 7px; border-radius: 6px; color: #e9d5ff; }
-        @media (prefers-reduced-motion: reduce) { .blob { animation: none; } }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+        }
     </style>
 </head>
 <body>
@@ -115,13 +114,13 @@
             <div class="brand-name">SNATCHR</div>
         </div>
         <div class="badge"><span class="badge-dot"></span>API-only mode</div>
-        <p class="lede">The web interface is disabled on this server, but the API is alive and kicking. Point your requests at these endpoints:</p>
+        <p class="lede">The web interface is disabled on this server. These endpoints are available.</p>
         <div class="endpoints">
-            <div class="endpoint"><code>POST /download</code><span>Download a video — JSON body with a url field</span></div>
+            <div class="endpoint"><code>POST /download</code><span>Download video or audio with a JSON url field</span></div>
             <div class="endpoint"><code>GET /health</code><span>Check server health</span></div>
             <div class="endpoint"><code>GET /files/{video_id}/{filename}</code><span>Fetch a downloaded file</span></div>
         </div>
-        <div class="hint">Want the pretty version? Set <code>ENABLE_WEB_UI=true</code> and restart.</div>
+        <div class="hint">To enable the web interface, set <code>ENABLE_WEB_UI=true</code> and restart.</div>
     </main>
 </body>
 </html>

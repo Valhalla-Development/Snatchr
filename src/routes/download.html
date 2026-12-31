@@ -3,20 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Snatchr — Lightning-Fast Video Downloader</title>
+    <title>Snatchr | Video and Audio Downloader</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-    <script type="module" src="https://cdn.jsdelivr.net/npm/media-chrome@4/+esm"></script>
-    <style>
+    <style nonce="__NONCE__">
         /* ============================= Base ============================= */
         :root {
             --bg: #05050a;
             --surface: rgba(255, 255, 255, 0.04);
             --border: rgba(255, 255, 255, 0.09);
             --text: #f4f4f8;
-            --muted: rgba(235, 235, 245, 0.55);
+            --muted: rgba(235, 235, 245, 0.72);
             --violet: #8b5cf6;
             --fuchsia: #d946ef;
             --cyan: #22d3ee;
@@ -38,7 +34,8 @@
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 99px; }
         ::-webkit-scrollbar-thumb:hover { background: rgba(139, 92, 246, 0.55); }
-        .hidden { display: none !important; }
+        [hidden] { display: none !important; }
+        :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
         /* ======================== Background FX ========================= */
         .aurora {
@@ -99,7 +96,7 @@
             box-shadow: 0 0 24px rgba(139, 92, 246, 0.35);
         }
         .brand-name {
-            font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 20px; letter-spacing: 0.08em;
+            font-family: 'Space Grotesk', 'Avenir Next', system-ui, sans-serif; font-weight: 700; font-size: 20px; letter-spacing: 0.08em;
             background: linear-gradient(90deg, #e9d5ff, #a5f3fc);
             -webkit-background-clip: text; background-clip: text; color: transparent;
         }
@@ -119,7 +116,7 @@
         .hero { text-align: center; margin: 28px 0 28px; animation: rise 0.6s 0.08s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
         @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
         .hero h1 {
-            font-family: 'Space Grotesk', sans-serif;
+            font-family: 'Space Grotesk', 'Avenir Next', system-ui, sans-serif;
             font-size: clamp(38px, 7vw, 60px);
             font-weight: 700; line-height: 1.06; letter-spacing: -0.02em;
         }
@@ -181,13 +178,13 @@
             flex: 1; min-width: 0;
             padding: 17px 14px;
             background: transparent; border: none; outline: none;
-            color: var(--text); font-size: 15.5px; font-family: inherit;
+            color: var(--text); font-size: 16px; font-family: inherit;
         }
-        .input-wrap input::placeholder { color: rgba(235, 235, 245, 0.32); }
+        .input-wrap input::placeholder { color: rgba(235, 235, 245, 0.58); }
         .paste-btn {
             flex: none; margin-right: 8px;
             display: grid; place-items: center;
-            width: 38px; height: 38px; border-radius: 11px;
+            width: 44px; height: 44px; border-radius: 11px;
             border: none; cursor: pointer;
             background: transparent; color: var(--muted);
             transition: background 0.2s ease, color 0.2s ease;
@@ -200,9 +197,9 @@
             width: 100%; margin-top: 16px;
             padding: 17px 24px;
             border: none; border-radius: 16px; cursor: pointer;
-            font-family: 'Space Grotesk', sans-serif; font-size: 17px; font-weight: 700; letter-spacing: 0.02em;
+            font-family: 'Space Grotesk', 'Avenir Next', system-ui, sans-serif; font-size: 17px; font-weight: 700; letter-spacing: 0.02em;
             color: white;
-            background: linear-gradient(90deg, var(--violet), var(--fuchsia) 55%, var(--cyan));
+            background: linear-gradient(90deg, #7641dd, #b427ba 55%, #08798c);
             background-size: 180% 100%;
             transition: transform 0.2s ease, box-shadow 0.25s ease, background-position 0.5s ease;
             box-shadow: 0 8px 32px rgba(139, 92, 246, 0.35);
@@ -244,6 +241,15 @@
             transition: color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
         }
         .chip:hover { color: var(--text); border-color: rgba(139, 92, 246, 0.5); transform: translateY(-1px); }
+        .chip:nth-child(1) i { background: #ff5b5b; }
+        .chip:nth-child(2) i { background: #7ee7f9; }
+        .chip:nth-child(3) i { background: #b48cff; }
+        .chip:nth-child(4) i { background: #ff8ac4; }
+        .chip:nth-child(5) i { background: #ff8b45; }
+        .chip:nth-child(6) i { background: #6b9dff; }
+        .chip:nth-child(7) i { background: #e7e7ef; }
+        .chip:nth-child(8) i { background: #86a2ff; }
+        .chip:nth-child(9) i { background: #a78bfa; }
         .chip i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
 
         /* ====================== Loading + Hamster ======================= */
@@ -271,7 +277,7 @@
             font-variant-numeric: tabular-nums;
         }
 
-        /* Wheel & Hamster — the legend himself (uiverse-style, untouched physics) */
+        /* Wheel & Hamster, the legend himself (uiverse-style, untouched physics) */
         .wheel-and-hamster {
             --dur: 1s;
             position: relative;
@@ -454,8 +460,6 @@
             border: 1px solid var(--border);
         }
         .panel-success { background: rgba(52, 211, 153, 0.07); border-color: rgba(52, 211, 153, 0.3); }
-        .panel-error { background: rgba(251, 113, 133, 0.07); border-color: rgba(251, 113, 133, 0.3); }
-        .panel-warn { background: rgba(251, 191, 36, 0.07); border-color: rgba(251, 191, 36, 0.3); }
         .panel-head { display: flex; align-items: center; gap: 13px; margin-bottom: 12px; }
         .panel-icon {
             flex: none; width: 40px; height: 40px; display: grid; place-items: center;
@@ -463,9 +467,7 @@
         }
         .panel-icon svg { width: 22px; height: 22px; }
         .panel-success .panel-icon { background: rgba(52, 211, 153, 0.15); color: var(--success); }
-        .panel-error .panel-icon { background: rgba(251, 113, 133, 0.15); color: var(--danger); }
-        .panel-warn .panel-icon { background: rgba(251, 191, 36, 0.15); color: var(--amber); }
-        .panel-title { font-family: 'Space Grotesk', sans-serif; font-size: 19px; font-weight: 700; }
+        .panel-title { font-family: 'Space Grotesk', 'Avenir Next', system-ui, sans-serif; font-size: 19px; font-weight: 700; }
         .panel-body { color: var(--muted); font-size: 14.5px; line-height: 1.6; }
         .file-name {
             margin: 14px 0 4px;
@@ -476,13 +478,14 @@
         .btn {
             display: inline-flex; align-items: center; gap: 9px;
             padding: 12px 20px; border-radius: 13px; border: none; cursor: pointer;
-            font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700;
+            font-family: 'Space Grotesk', 'Avenir Next', system-ui, sans-serif; font-size: 15px; font-weight: 700;
             text-decoration: none; color: white;
             transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
         }
         .btn svg { width: 18px; height: 18px; }
         .btn-primary {
-            background: linear-gradient(90deg, #10b981, #06b6d4);
+            color: #021d21;
+            background: linear-gradient(90deg, #34d399, #22d3ee);
             box-shadow: 0 6px 24px rgba(16, 185, 129, 0.35);
         }
         .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 10px 32px rgba(16, 185, 129, 0.45); }
@@ -491,20 +494,25 @@
             border: 1px solid var(--border);
         }
         .btn-ghost:hover { background: rgba(255, 255, 255, 0.12); }
-        media-controller {
-            width: 100%; border-radius: 16px; overflow: hidden;
-            --media-primary-color: #c4b5fd;
-            --media-control-background: rgba(8, 8, 16, 0.55);
-            --media-control-hover-background: rgba(139, 92, 246, 0.4);
+        .notice {
+            color: #fecdd3; padding: 14px 16px; margin-top: 14px;
+            font-size: 14px; line-height: 1.5; overflow-wrap: anywhere;
+            border: 1px solid rgba(251, 113, 133, 0.3);
+            background: rgba(251, 113, 133, 0.07); border-radius: 12px;
         }
-        media-controller video { width: 100%; display: block; }
+        .preview :is(video, audio) { width: 100%; display: block; max-height: 65vh; border-radius: 14px; }
+        .preview video { background: black; }
+        .manual-copy { width: 100%; padding: 10px; margin-bottom: 12px; font-size: 16px; }
 
         /* =========================== History ============================ */
         .history { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--border); }
-        .history h4 {
+        .history h2 {
             font-size: 11.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
             color: var(--muted); margin-bottom: 12px;
         }
+        .history-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+        .text-btn { background: none; border: none; color: #d8b4fe; font: inherit; font-size: 14px; padding: 10px; cursor: pointer; }
+        .text-btn:hover { text-decoration: underline; }
         .history-item {
             display: flex; align-items: center; gap: 12px;
             padding: 11px 14px; border-radius: 12px;
@@ -512,27 +520,31 @@
             transition: background 0.2s ease, border-color 0.2s ease;
         }
         .history-item:hover { background: rgba(255, 255, 255, 0.04); border-color: var(--border); }
-        .history-meta { flex: 1; min-width: 0; }
+        .history-meta {
+            flex: 1; min-width: 0; text-align: left; color: inherit; font: inherit;
+            border: none; background: none; cursor: pointer;
+        }
+        .history-meta:hover .history-name { text-decoration: underline; }
+        .history-meta span { display: block; }
         .history-name { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .history-time { font-size: 11.5px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
-        .history-dl { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--muted); transition: color 0.2s ease, background 0.2s ease; }
+        .history-dl { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; color: var(--muted); transition: color 0.2s ease, background 0.2s ease; }
         .history-dl:hover { color: var(--text); background: rgba(139, 92, 246, 0.25); }
         .history-dl svg { width: 17px; height: 17px; }
 
-        /* =========================== Footer ============================= */
-        .foot {
-            margin-top: auto; padding-top: 44px;
-            text-align: center; font-size: 12.5px; color: rgba(235, 235, 245, 0.35);
-        }
-        .foot span { color: rgba(235, 235, 245, 0.55); }
-
         @media (max-width: 520px) {
+            .shell { padding: 20px 14px 28px; }
+            .panel { padding: 15px; }
+            .btn { justify-content: center; flex: 1 1 auto; }
+            .status-pill { padding: 6px 9px; }
+            .brand { gap: 8px; }
+            .brand-name { font-size: 18px; }
             .card { padding: 24px 18px; }
             .hero { margin: 22px 0 22px; }
         }
         @media (prefers-reduced-motion: reduce) {
-            .blob, .grad, .hamster-glow, .status-dot { animation: none; }
-            .wheel-and-hamster { --dur: 6s; }
+            html { scroll-behavior: auto; }
+            *, *::before, *::after { animation: none !important; transition: none !important; }
         }
     </style>
 </head>
@@ -546,7 +558,7 @@
                 <div class="brand-mark">🎬</div>
                 <div class="brand-name">SNATCHR</div>
             </div>
-            <div class="status-pill" id="statusPill" data-state="checking"><span class="status-dot"></span><span id="statusText">checking</span></div>
+            <div class="status-pill" id="statusPill" role="status" data-state="checking"><span class="status-dot"></span><span id="statusText">checking</span></div>
         </header>
 
         <div class="stage">
@@ -556,13 +568,14 @@
         </section>
 
         <section class="card">
-            <form id="downloadForm" autocomplete="off">
-                <label class="field-label" for="videoUrl">Video URL</label>
+            <noscript>Enable JavaScript to use the download form.</noscript>
+            <form id="downloadForm" autocomplete="off" novalidate>
+                <label class="field-label" for="videoUrl">Video or audio URL</label>
                 <div class="input-wrap">
                     <svg class="input-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244"/>
                     </svg>
-                    <input type="url" id="videoUrl" name="videoUrl" placeholder="https://youtube.com/watch?v=…" required autofocus>
+                    <input type="url" id="videoUrl" spellcheck="false" autocapitalize="off" placeholder="https://youtube.com/watch?v=…" required autofocus>
                     <button type="button" id="pasteBtn" class="paste-btn" title="Paste from clipboard" aria-label="Paste from clipboard">
                         <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
@@ -570,7 +583,8 @@
                     </button>
                 </div>
                 <button type="submit" id="downloadBtn" class="cta">
-                    <span class="cta-inner">
+                    <span class="cta-inner" id="busyLabel" hidden><span class="spinner"></span>Snatching…</span>
+                    <span class="cta-inner" id="idleLabel">
                         <svg fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z"/>
                         </svg>
@@ -578,21 +592,22 @@
                     </span>
                 </button>
             </form>
+            <p id="notice" class="notice" role="alert" hidden></p>
 
             <div class="platforms" aria-label="Works with many sites">
-                <span class="chip"><i style="background:#ff5b5b"></i>YouTube</span>
-                <span class="chip"><i style="background:#7ee7f9"></i>TikTok</span>
-                <span class="chip"><i style="background:#b48cff"></i>Twitch</span>
-                <span class="chip"><i style="background:#ff8ac4"></i>Instagram</span>
-                <span class="chip"><i style="background:#ff8b45"></i>SoundCloud</span>
-                <span class="chip"><i style="background:#6b9dff"></i>Facebook</span>
-                <span class="chip"><i style="background:#e7e7ef"></i>X</span>
-                <span class="chip"><i style="background:#86a2ff"></i>Reddit</span>
-                <span class="chip"><i style="background:#a78bfa"></i>+ more sites</span>
+                <span class="chip"><i></i>YouTube</span>
+                <span class="chip"><i></i>TikTok</span>
+                <span class="chip"><i></i>Twitch</span>
+                <span class="chip"><i></i>Instagram</span>
+                <span class="chip"><i></i>SoundCloud</span>
+                <span class="chip"><i></i>Facebook</span>
+                <span class="chip"><i></i>X</span>
+                <span class="chip"><i></i>Reddit</span>
+                <span class="chip"><i></i>+ more sites</span>
             </div>
 
             <!-- Loading state -->
-            <div id="loading" class="hidden loading">
+            <div id="loading" class="loading" hidden>
                 <div class="hamster-stage">
                     <div aria-label="Orange and tan hamster running in a metal wheel" role="img" class="wheel-and-hamster">
                         <div class="wheel"></div>
@@ -616,289 +631,48 @@
                 </div>
                 <div id="loaderQuip" class="loader-quip">Feeding the hamster…</div>
                 <div id="loaderElapsed" class="loader-elapsed">0s</div>
-                <div id="loadingHistory" style="width:100%"></div>
             </div>
 
             <!-- Result -->
-            <div id="result" class="hidden result"></div>
+            <section id="result" class="result panel panel-success" aria-labelledby="resultTitle" hidden>
+                <div class="panel-head">
+                    <span class="panel-icon"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg></span>
+                    <h2 id="resultTitle" class="panel-title" tabindex="-1">Snatched! 🎉</h2>
+                </div>
+                <div class="panel-body">
+                    <p id="fileName" class="file-name"></p>
+                    <div class="action-row">
+                        <a class="btn btn-primary" id="downloadFile" download><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>Download file</a>
+                        <button type="button" class="btn btn-ghost" id="copyLink"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg><span id="copyLabel" role="status">Copy link</span></button>
+                    </div>
+                    <input class="manual-copy" id="manualCopy" aria-label="Copy link manually" readonly hidden>
+                    <div id="preview" class="preview"></div>
+                    <p id="previewError" role="status" hidden>Preview unavailable. Try saving the file or submitting its source link again.</p>
+                </div>
+            </section>
+
+            <section id="history" class="history" aria-labelledby="historyTitle" hidden>
+                <div class="history-head">
+                    <h2 id="historyTitle">Recent downloads</h2>
+                    <button id="clearHistory" class="text-btn" type="button">Clear history</button>
+                </div>
+                <div id="historyItems"></div>
+            </section>
+            <template id="historyItem">
+                <div class="history-item">
+                    <button type="button" class="history-meta">
+                        <span class="history-name"></span>
+                        <span class="history-time"></span>
+                    </button>
+                    <a class="history-dl" download><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></a>
+                </div>
+            </template>
         </section>
         </div>
     </main>
-
-    <script>
-        // Any http(s) URL with a host
-        function isValidVideoUrl(url) {
-            try {
-                const u = new URL(url);
-                return (u.protocol === 'http:' || u.protocol === 'https:') && !!u.hostname;
-            } catch (_) {
-                return false;
-            }
-        }
-
-        // --- Icons (inline SVG snippets reused in templates) ---
-        const ICON_DOWNLOAD = '<svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>';
-        const ICON_CHECK = '<svg fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>';
-        const ICON_X = '<svg fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>';
-        const ICON_WARN = '<svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>';
-        const ICON_COPY = '<svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>';
-
-        // --- Live server status in the top bar ---
-        async function checkHealth() {
-            const pill = document.getElementById('statusPill');
-            const text = document.getElementById('statusText');
-            try {
-                const res = await fetch('/health', { cache: 'no-store' });
-                if (!res.ok) throw new Error('unhealthy');
-                pill.dataset.state = 'online';
-                text.textContent = 'online';
-            } catch (_) {
-                pill.dataset.state = 'offline';
-                text.textContent = 'offline';
-            }
-        }
-        checkHealth();
-        setInterval(checkHealth, 30000);
-
-        // Press "/" anywhere to jump to the URL field
-        document.addEventListener('keydown', function(e) {
-            if (e.key === '/' && document.activeElement.tagName !== 'INPUT') {
-                e.preventDefault();
-                document.getElementById('videoUrl').focus();
-            }
-        });
-
-        // --- Elapsed time while the hamster runs ---
-        let elapsedTimer = null;
-        function startElapsed() {
-            const el = document.getElementById('loaderElapsed');
-            const startedAt = Date.now();
-            el.textContent = '0s';
-            elapsedTimer = setInterval(() => {
-                const total = Math.floor((Date.now() - startedAt) / 1000);
-                const mins = Math.floor(total / 60);
-                const secs = total % 60;
-                el.textContent = mins > 0 ? mins + 'm ' + secs + 's' : secs + 's';
-            }, 1000);
-        }
-        function stopElapsed() {
-            if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
-        }
-
-        // --- Loader quips: the hamster deserves commentary ---
-        const QUIPS = [
-            'Feeding the hamster…',
-            'Wheel spinning at maximum RPM…',
-            'Snatching pixels from the void…',
-            'Negotiating with the server hamsters…',
-            'Untangling the internet tubes…',
-            'Compressing hamster sweat into video…',
-            'Almost there, little guy is giving it everything…'
-        ];
-        let quipTimer = null;
-        function startQuips() {
-            const el = document.getElementById('loaderQuip');
-            let i = 0;
-            el.textContent = QUIPS[0];
-            quipTimer = setInterval(() => {
-                el.classList.add('fade');
-                setTimeout(() => {
-                    i = (i + 1) % QUIPS.length;
-                    el.textContent = QUIPS[i];
-                    el.classList.remove('fade');
-                }, 300);
-            }, 2600);
-        }
-        function stopQuips() {
-            if (quipTimer) { clearInterval(quipTimer); quipTimer = null; }
-        }
-
-        // --- Download history ---
-        let downloadHistory = [];
-        let lastDownloadedUrl = '';
-
-        function historyHTML(items) {
-            if (!items.length) return '';
-            const rows = items.map(item => `
-                <div class="history-item">
-                    <div class="history-meta">
-                        <div class="history-name">${item.fileName}</div>
-                        <div class="history-time">${item.timestamp}</div>
-                    </div>
-                    <a class="history-dl" href="${item.fileUrl}" target="_blank" title="Download again">${ICON_DOWNLOAD}</a>
-                </div>
-            `).join('');
-            return `<div class="history"><h4>Previous downloads</h4>${rows}</div>`;
-        }
-
-        function panelHTML(kind, icon, title, bodyHTML) {
-            return `
-                <div class="panel panel-${kind}">
-                    <div class="panel-head">
-                        <div class="panel-icon">${icon}</div>
-                        <div class="panel-title">${title}</div>
-                    </div>
-                    <div class="panel-body">${bodyHTML}</div>
-                </div>
-            `;
-        }
-
-        // --- Paste button ---
-        document.getElementById('pasteBtn').addEventListener('click', async function() {
-            try {
-                const text = await navigator.clipboard.readText();
-                document.getElementById('videoUrl').value = text;
-                document.getElementById('videoUrl').focus();
-            } catch (err) {
-                console.log('Failed to read clipboard:', err);
-            }
-        });
-
-        // --- Copy link (delegated, result is re-rendered each time) ---
-        document.addEventListener('click', async function(e) {
-            const btn = e.target.closest('[data-copy]');
-            if (!btn) return;
-            try {
-                await navigator.clipboard.writeText(btn.getAttribute('data-copy'));
-                const original = btn.innerHTML;
-                btn.innerHTML = ICON_CHECK + 'Copied!';
-                setTimeout(() => { btn.innerHTML = original; }, 1600);
-            } catch (err) {
-                console.log('Failed to copy:', err);
-            }
-        });
-
-        // --- Main form ---
-        const ctaButton = document.getElementById('downloadBtn');
-        const CTA_IDLE_HTML = ctaButton.innerHTML;
-        const shell = document.querySelector('.shell');
-        const loadingEl = document.getElementById('loading');
-        const resultEl = document.getElementById('result');
-
-        function syncBusyLayout() {
-            const busy = !loadingEl.classList.contains('hidden') || !resultEl.classList.contains('hidden');
-            shell.classList.toggle('is-busy', busy);
-        }
-
-        function shakeInput() {
-            const wrap = document.querySelector('.input-wrap');
-            wrap.classList.remove('shake');
-            void wrap.offsetWidth; /* restart animation */
-            wrap.classList.add('shake');
-            wrap.addEventListener('animationend', () => wrap.classList.remove('shake'), { once: true });
-        }
-
-        document.getElementById('downloadForm').addEventListener('submit', async function(e) {
-            e.preventDefault();
-
-            const url = document.getElementById('videoUrl').value;
-            const button = ctaButton;
-            const loading = loadingEl;
-            const result = resultEl;
-
-            if (!isValidVideoUrl(url)) {
-                shakeInput();
-                result.innerHTML = panelHTML('error', ICON_WARN, 'That link looks off',
-                    'Paste a valid URL.');
-                result.classList.remove('hidden');
-                syncBusyLayout();
-                return;
-            }
-
-            if (url === lastDownloadedUrl && lastDownloadedUrl !== '') {
-                shakeInput();
-                result.innerHTML = panelHTML('warn', ICON_WARN, 'Nice try, smarty pants 🤦',
-                    'You literally just downloaded this video. Try a different URL, or refresh the page if you really want it again.');
-                result.classList.remove('hidden');
-                syncBusyLayout();
-                return;
-            }
-
-            // Enter loading state
-            button.disabled = true;
-            button.innerHTML = '<span class="cta-inner"><span class="spinner"></span>Snatching…</span>';
-            document.getElementById('loadingHistory').innerHTML = historyHTML(downloadHistory);
-            loading.classList.remove('hidden');
-            result.classList.add('hidden');
-            syncBusyLayout();
-            startQuips();
-            startElapsed();
-            loading.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-
-            try {
-                // TEST MODE: Uncomment the next line to simulate success for testing
-                // const testMode = true;
-
-                let data;
-                if (typeof testMode !== 'undefined' && testMode) {
-                    await new Promise(resolve => setTimeout(resolve, 4000));
-                    data = {
-                        success: true,
-                        file_url: 'https://localhost:3000/files/06a75bee-bc99-4894-b184-c497d70ca7f5/video.mp4'
-                    };
-                } else {
-                    const response = await fetch('/download', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ url: url })
-                    });
-                    data = await response.json();
-                }
-
-                if (data.success) {
-                    lastDownloadedUrl = url;
-                    document.getElementById('videoUrl').value = '';
-
-                    const fileName = data.file_url.split('/').pop().replaceAll('_', ' ');
-
-                    downloadHistory.unshift({
-                        fileName: fileName,
-                        fileUrl: data.file_url,
-                        timestamp: new Date().toLocaleTimeString()
-                    });
-                    if (downloadHistory.length > 5) downloadHistory.pop();
-
-                    const successBody = `
-                        Your video is ready. Stream it below or grab the file.
-                        <div class="file-name">${fileName}</div>
-                        <div class="action-row">
-                            <a class="btn btn-primary" href="${data.file_url}" target="_blank">${ICON_DOWNLOAD}Download file</a>
-                            <button type="button" class="btn btn-ghost" data-copy="${data.file_url}">${ICON_COPY}Copy link</button>
-                        </div>
-                        <media-controller>
-                            <video slot="media" src="${data.file_url}?stream=true" playsinline>
-                                Your browser does not support the video tag.
-                            </video>
-                            <media-control-bar>
-                                <media-play-button></media-play-button>
-                                <media-mute-button></media-mute-button>
-                                <media-volume-range></media-volume-range>
-                                <media-time-range></media-time-range>
-                                <media-pip-button></media-pip-button>
-                                <media-fullscreen-button></media-fullscreen-button>
-                            </media-control-bar>
-                        </media-controller>
-                        ${historyHTML(downloadHistory.slice(1))}
-                    `;
-                    result.innerHTML = panelHTML('success', ICON_CHECK, 'Snatched! 🎉', successBody);
-                } else {
-                    result.innerHTML = panelHTML('error', ICON_X, 'Download failed',
-                        (data.error || 'An unknown error occurred while processing your request.'));
-                }
-            } catch (error) {
-                result.innerHTML = panelHTML('error', ICON_WARN, 'Connection error',
-                    'Could not reach the server. Check your connection and try again.');
-            } finally {
-                stopQuips();
-                stopElapsed();
-                button.disabled = false;
-                button.innerHTML = CTA_IDLE_HTML;
-                loading.classList.add('hidden');
-                result.classList.remove('hidden');
-                syncBusyLayout();
-                result.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            }
-        });
+    <script type="module" nonce="__NONCE__">
+        /* SNATCHR_JS */
+        init();
     </script>
 </body>
 </html>
