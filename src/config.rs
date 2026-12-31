@@ -11,6 +11,7 @@
 use dotenvy::dotenv;
 use std::env;
 use strum_macros::{EnumIter, EnumString};
+use url::Url;
 
 use yt_dlp::model::{AudioCodecPreference, AudioQuality, VideoCodecPreference, VideoQuality};
 
@@ -198,7 +199,45 @@ impl Config {
      * for server binding or connection.
      */
     pub fn address(&self) -> String {
-        format!("{}:{}", self.host, self.port)
+        if self.host.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.host.trim().is_empty() || self.host.chars().any(char::is_whitespace) {
+            return Err("HOST must be a host name or IP address");
+        }
+        if self.download_dir.trim().is_empty() {
+            return Err("DOWNLOAD_DIR must not be blank");
+        }
+        if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&self.max_concurrent_downloads) {
+            return Err("MAX_CONCURRENT_DOWNLOADS must be a positive supported limit");
+        }
+        if self.timeout_seconds == 0 || self.timeout_seconds.checked_mul(1000).is_none() {
+            return Err("TIMEOUT_SECONDS must be a positive supported duration");
+        }
+        if self.cleanup_after_minutes.checked_mul(60).is_none() {
+            return Err("CLEANUP_AFTER_MINUTES is too large");
+        }
+        if !self.external_url.is_empty()
+            && !Url::parse(&self.external_url).is_ok_and(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.has_host()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+                    && !self.external_url.chars().any(char::is_control)
+            })
+        {
+            return Err(
+                "EXTERNAL_URL must be an HTTP(S) base URL without credentials, query or fragment",
+            );
+        }
+        Ok(())
     }
 }
 
@@ -262,6 +301,36 @@ mod tests {
         assert_eq!(config.timeout_seconds, 300);
         assert!(config.enable_web_ui);
         assert!(!config.use_https);
+    }
+
+    #[test]
+    fn validates_limits_and_external_url_without_echoing_values() {
+        let mut config = Config {
+            host: "::1".into(),
+            external_url: "https://example.org/snatchr/".into(),
+            cleanup_after_minutes: 0,
+            ..Config::default()
+        };
+        assert_eq!(config.address(), "[::1]:3000");
+        assert!(config.validate().is_ok());
+        for url in [
+            "file:///tmp",
+            "http://user@example.org",
+            "https://example.org/?key=value",
+            "/relative",
+        ] {
+            config.external_url = url.into();
+            assert!(config.validate().is_err());
+        }
+        config.external_url.clear();
+        config.cleanup_after_minutes = u64::MAX;
+        assert!(config.validate().is_err());
+        config.cleanup_after_minutes = 1;
+        config.timeout_seconds = 0;
+        assert!(config.validate().is_err());
+        config.timeout_seconds = 30;
+        config.max_concurrent_downloads = 0;
+        assert!(config.validate().is_err());
     }
 
     #[test]

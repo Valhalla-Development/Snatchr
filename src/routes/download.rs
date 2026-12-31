@@ -12,14 +12,14 @@
  * 6. Return a JSON response containing the relative URL to the downloaded file.
  */
 
-use axum::Json;
+use axum::{Json, extract::State};
 use serde::{Deserialize, Serialize};
 use tokio::time::{Duration, timeout};
 use tracing::error;
 use urlencoding::encode;
 use uuid::Uuid;
 
-use crate::config::Config;
+use crate::AppState;
 use crate::handlers::downloader::download_video;
 
 #[derive(Deserialize)]
@@ -45,10 +45,13 @@ fn is_valid_video_url(url: &str) -> bool {
 }
 
 #[axum::debug_handler]
-pub async fn download_handler(Json(payload): Json<DownloadRequest>) -> Json<DownloadResponse> {
+pub async fn download_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<DownloadRequest>,
+) -> Json<DownloadResponse> {
     let job_id = Uuid::new_v4().to_string();
     let url = payload.url.clone();
-    let config = Config::from_env();
+    let config = state.config;
 
     // Validate the URL shape locally. yt-dlp performs definitive extractor validation.
     if !is_valid_video_url(&url) {
@@ -59,11 +62,23 @@ pub async fn download_handler(Json(payload): Json<DownloadRequest>) -> Json<Down
         });
     }
 
+    // A permit stays with the worker even if the HTTP client disconnects.
+    let Ok(permit) = state.downloads.try_acquire_owned() else {
+        return Json(DownloadResponse {
+            success: false,
+            file_url: None,
+            error: Some("Server busy. Please retry shortly.".to_string()),
+        });
+    };
+
     // Run the download_video function on a blocking thread since it performs sync operations
     let job_id_clone = job_id.clone();
     let result = timeout(
         Duration::from_secs(config.timeout_seconds),
-        tokio::task::spawn_blocking(move || download_video(url, job_id).map_err(|e| e.to_string())),
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            download_video(url, job_id).map_err(|e| e.to_string())
+        }),
     )
     .await;
 
@@ -119,7 +134,7 @@ pub async fn download_handler(Json(payload): Json<DownloadRequest>) -> Json<Down
             config.address()
         )
     } else {
-        config.external_url
+        config.external_url.trim_end_matches('/').to_owned()
     };
 
     let file_url = format!("{}/files/{}/{}", base_url, video_id, encode(&filename));
@@ -137,9 +152,12 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_invalid_url_without_starting_download() {
-        let Json(response) = download_handler(Json(DownloadRequest {
-            url: "not a URL".to_string(),
-        }))
+        let Json(response) = download_handler(
+            State(AppState::new(crate::config::Config::default())),
+            Json(DownloadRequest {
+                url: "not a URL".to_string(),
+            }),
+        )
         .await;
 
         assert!(!response.success);
@@ -148,6 +166,24 @@ mod tests {
             response.error.as_deref(),
             Some("Unsupported or invalid video URL")
         );
+    }
+
+    #[tokio::test]
+    async fn rejects_excess_work_before_starting_a_downloader() {
+        let state = AppState::new(crate::config::Config {
+            max_concurrent_downloads: 1,
+            ..Default::default()
+        });
+        let _in_use = state.downloads.clone().acquire_owned().await.unwrap();
+        let Json(response) = download_handler(
+            State(state),
+            Json(DownloadRequest {
+                url: "https://example.org/clip".into(),
+            }),
+        )
+        .await;
+        assert!(!response.success);
+        assert!(response.error.unwrap().contains("busy"));
     }
 
     #[test]

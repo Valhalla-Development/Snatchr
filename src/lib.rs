@@ -2,7 +2,8 @@ use axum::{
     Router,
     routing::{get, post},
 };
-use tokio::net::TcpListener;
+use std::sync::Arc;
+use tokio::{net::TcpListener, sync::Semaphore};
 
 mod config;
 use config::Config;
@@ -21,34 +22,53 @@ use utils::ytdlp_update::start_ytdlp_update_scheduler;
 
 pub use utils::logger::init as init_logging;
 
-/*
- * Starts the Axum web server asynchronously.
- * Sets up routes and listens on the configured address.
- */
+/// All requests share a single admission limit, including requests from different clients.
+#[derive(Clone)]
+struct AppState {
+    config: Arc<Config>,
+    downloads: Arc<Semaphore>,
+}
+
+impl AppState {
+    fn new(config: Config) -> Self {
+        Self {
+            downloads: Arc::new(Semaphore::new(config.max_concurrent_downloads)),
+            config: Arc::new(config),
+        }
+    }
+}
+
+fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(download_page))
+        .route("/health", get(health_check))
+        .route("/download", post(download_handler))
+        .route("/files/{video_id}/{filename}", get(serve_file))
+        .layer(axum::middleware::from_fn(logger::log_requests))
+        .with_state(state)
+}
+
+/// Start the Axum server and its maintenance tasks.
 pub async fn run_server() {
-    // Load configuration from environment variables
     let config = Config::from_env();
+    if let Err(message) = config.validate() {
+        panic!("Invalid configuration: {message}");
+    }
 
-    // Build the application router with routes and request logging
-    let app = Router::new()
-        .route("/", get(download_page)) // GET / -> download_page (HTML interface)
-        .route("/health", get(health_check)) // GET /health -> health_check
-        .route("/download", post(download_handler)) // POST /download -> download_handler
-        .route("/files/{video_id}/{filename}", get(serve_file)) // GET /files/:video_id/:filename -> serve_file
-        .layer(axum::middleware::from_fn(logger::log_requests));
+    let listener = TcpListener::bind(config.address())
+        .await
+        .expect("Could not bind the configured HOST and PORT");
+    tokio::fs::create_dir_all(&config.download_dir)
+        .await
+        .expect("Could not create DOWNLOAD_DIR");
 
-    // Bind TCP listener to the configured address
-    let listener = TcpListener::bind(&config.address()).await.unwrap();
-
-    // Print styled startup banner with the resolved configuration
+    // Print the styled startup banner only after the server is ready.
     logger::print_banner(&config);
-
-    // Start cleanup scheduler in background
+    let app = router(AppState::new(config));
     tokio::spawn(start_cleanup_scheduler());
-
-    // Keep yt-dlp current
     tokio::spawn(start_ytdlp_update_scheduler());
 
-    // Start serving requests
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(listener, app)
+        .await
+        .expect("HTTP server failed");
 }
