@@ -2,43 +2,116 @@ use crate::config::Config;
 use crate::utils::video_id::extract_cache_id;
 use crate::utils::{is_incomplete_media_file, is_media_file};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use tokio::process::Command;
+use tokio::sync::Mutex;
+use uuid::Uuid;
 use yt_dlp::Downloader;
+use yt_dlp::client::deps::{Libraries, LibraryInstaller};
 use yt_dlp::client::streams::selection::VideoSelection;
 extern crate sanitize_filename;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
+type DownloadError = Box<dyn std::error::Error + Send + Sync>;
 const MIN_VALID_MEDIA_SIZE_BYTES: u64 = 1024;
 // Browser-like UA so sites that challenge bare yt-dlp (e.g. TikTok) still work.
 // Forwarded to extractors by our local yt-dlp fork.
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
      AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
+/// Only directories created for this installation may be discarded on failure.
+/// Existing binaries, configuration and other files under libs/ are never removed.
+struct InstallDir(PathBuf);
+
+impl Drop for InstallDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn publish_binary(
+    staged: &Path,
+    target: &Path,
+    version_arg: &str,
+) -> Result<(), DownloadError> {
+    // The wrapper verifies release checksums when provided. Check that the
+    // downloaded executable actually runs on this host before publishing it.
+    let status = tokio::time::timeout(
+        Duration::from_secs(30),
+        Command::new(staged)
+            .arg(version_arg)
+            .kill_on_drop(true)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status(),
+    )
+    .await??;
+    if !status.success() {
+        return Err("Newly installed media tool failed its version check".into());
+    }
+    // Same filesystem as the destination, atomic and never overwrites a tool
+    // supplied by an operator or a second process during the download.
+    tokio::fs::hard_link(staged, target).await?;
+    Ok(())
+}
+
+/// Install only missing tools. Interrupted downloads and bad archives stay
+/// outside the live paths, so a later request can safely retry installation.
+async fn ensure_binaries_in(dir: &Path) -> Result<Libraries, DownloadError> {
+    static INSTALL_LOCK: Mutex<()> = Mutex::const_new(());
+    let _guard = INSTALL_LOCK.lock().await;
+    let libraries = Libraries::new(
+        dir.join(yt_dlp::utils::find_executable("yt-dlp")),
+        dir.join(yt_dlp::utils::find_executable("ffmpeg")),
+    );
+    let need_youtube = !tokio::fs::try_exists(&libraries.youtube).await?;
+    let need_ffmpeg = !tokio::fs::try_exists(&libraries.ffmpeg).await?;
+    if need_youtube || need_ffmpeg {
+        tokio::fs::create_dir_all(dir).await?;
+        let stage = dir.join(format!(".install-{}", Uuid::new_v4()));
+        tokio::fs::create_dir(&stage).await?;
+        let stage = InstallDir(stage);
+        let installer = LibraryInstaller::new(stage.0.clone());
+        if need_youtube {
+            info!("Installing yt-dlp");
+            let binary = installer.install_youtube(None).await?;
+            publish_binary(&binary, &libraries.youtube, "--version").await?;
+        }
+        if need_ffmpeg {
+            info!("Installing FFmpeg");
+            let binary = installer.install_ffmpeg(None).await?;
+            publish_binary(&binary, &libraries.ffmpeg, "-version").await?;
+        }
+    }
+    Ok(libraries)
+}
+
+pub(crate) async fn ensure_binaries() -> Result<Libraries, DownloadError> {
+    ensure_binaries_in(Path::new("libs")).await
+}
+
 /*
  * Initializes the multi-platform yt-dlp downloader.
  * Reuses existing yt-dlp and ffmpeg binaries, installing only missing binaries.
  * Returns a configured fetcher ready to download videos.
  */
-pub fn init_yt_dlp() -> Result<Downloader, Box<dyn std::error::Error>> {
+pub fn init_yt_dlp() -> Result<Downloader, DownloadError> {
     let app_config = Config::from_env();
-    let libraries_dir = PathBuf::from("libs"); // Directory for external libs
-    let output_dir = PathBuf::from(&app_config.download_dir); // Directory for downloads
-
-    // Create a Tokio runtime to initialize the async downloader in a blocking context
     let rt = tokio::runtime::Runtime::new()?;
-
-    let fetcher = rt.block_on(async {
-        Downloader::with_new_binaries(libraries_dir, output_dir)
-            .await?
-            .with_args(vec!["--no-playlist".to_string()])
-            .with_timeout(Duration::from_secs(app_config.timeout_seconds))
-            .with_max_concurrent_downloads(app_config.max_concurrent_downloads)
-            .with_user_agent(BROWSER_USER_AGENT)
-            .build()
-            .await
-    })?;
-    Ok(fetcher)
+    rt.block_on(async {
+        Ok(
+            Downloader::builder(ensure_binaries().await?, &app_config.download_dir)
+                .with_args(vec!["--no-playlist".to_string()])
+                .with_timeout(Duration::from_secs(app_config.timeout_seconds))
+                .with_max_concurrent_downloads(app_config.max_concurrent_downloads)
+                .with_user_agent(BROWSER_USER_AGENT)
+                .build()
+                .await?,
+        )
+    })
 }
 
 /// True when a file is a finished cache entry (not an in-progress temp download).
@@ -153,38 +226,10 @@ pub fn download_video(
         }
     }
 
-    // Initialize yt-dlp fetcher with corruption handling
-    let fetcher = match init_yt_dlp() {
-        Ok(f) => f,
-        Err(e)
-            if e.to_string().contains("invalid Zip archive")
-                || e.to_string().contains("Could not find EOCD") =>
-        {
-            warn!(job = %job_id, error = %e, "Corrupted yt-dlp libraries detected — reinstalling");
-
-            // Remove corrupted libs directory
-            let libs_dir = PathBuf::from("libs");
-            if libs_dir.exists() {
-                std::fs::remove_dir_all(&libs_dir).unwrap_or_else(|e| {
-                    error!(error = %e, "Failed to remove corrupted libs directory");
-                });
-                info!("Removed corrupted libs, retrying initialization");
-            }
-
-            // Retry initialization
-            match init_yt_dlp() {
-                Ok(f) => f,
-                Err(retry_error) => {
-                    error!(job = %job_id, error = %retry_error, "yt-dlp init failed after cleanup");
-                    return Err(retry_error);
-                }
-            }
-        }
-        Err(e) => {
-            error!(job = %job_id, error = %e, "yt-dlp init failed");
-            return Err(e);
-        }
-    };
+    let fetcher = init_yt_dlp().map_err(|e| {
+        error!(job = %job_id, "yt-dlp initialization failed");
+        e as Box<dyn std::error::Error>
+    })?;
 
     // Create a runtime to run async video info fetching and downloading
     let rt = tokio::runtime::Runtime::new()?;
@@ -376,6 +421,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[tokio::test]
+    async fn preserves_installed_binaries_and_configuration() {
+        let dir = TempDownloadDir::new();
+        let youtube = dir.0.join(yt_dlp::utils::find_executable("yt-dlp"));
+        let ffmpeg = dir.0.join(yt_dlp::utils::find_executable("ffmpeg"));
+        fs::write(&youtube, "local").unwrap();
+        fs::write(&ffmpeg, "local").unwrap();
+        fs::write(dir.0.join("yt-dlp.conf"), "local").unwrap();
+        let libs = ensure_binaries_in(&dir.0).await.unwrap();
+        assert_eq!(libs.youtube, youtube);
+        assert_eq!(libs.ffmpeg, ffmpeg);
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 3);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn rejects_broken_tools_and_never_replaces_an_existing_target() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDownloadDir::new();
+        let staged = dir.0.join("tool");
+        let target = dir.0.join("installed");
+        fs::write(&staged, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&staged, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(publish_binary(&staged, &target, "--version").await.is_err());
+        assert!(!target.exists());
+
+        fs::write(&staged, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::write(&target, "local").unwrap();
+        assert!(publish_binary(&staged, &target, "--version").await.is_err());
+        assert_eq!(fs::read_to_string(target).unwrap(), "local");
+        publish_binary(&staged, &dir.0.join("new"), "--version")
+            .await
+            .unwrap();
+        assert!(dir.0.join("new").is_file());
     }
 
     struct EnvVarGuard {
