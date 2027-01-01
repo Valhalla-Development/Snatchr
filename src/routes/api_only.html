@@ -98,6 +98,8 @@
         .endpoint:hover { border-color: rgba(139, 92, 246, 0.5); transform: translateX(4px); }
         .endpoint code { font-family: 'JetBrains Mono', monospace; font-size: 14px; color: #6ee7b7; }
         .endpoint span { font-size: 13px; color: var(--muted); }
+        .endpoint code, .hint code { overflow-wrap: anywhere; }
+        @media (max-width: 480px) { body { padding: 12px; } .card { padding: 24px 18px; } }
         .hint { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         .hint code { font-family: 'JetBrains Mono', monospace; background: rgba(255, 255, 255, 0.08); padding: 2px 7px; border-radius: 6px; color: #e9d5ff; }
         @media (prefers-reduced-motion: reduce) {
@@ -114,11 +116,13 @@
             <div class="brand-name">SNATCHR</div>
         </div>
         <div class="badge"><span class="badge-dot"></span>API-only mode</div>
-        <p class="lede">The web interface is disabled on this server. These endpoints are available.</p>
+        <p class="lede">The web interface is disabled. For a protected server, send your bearer token with download, job and file requests.</p>
         <div class="endpoints">
-            <div class="endpoint"><code>POST /download</code><span>Download video or audio with a JSON url field</span></div>
+            <div class="endpoint"><code>POST /download</code><span>Send one link in the JSON url field. For a background job, add the Prefer header with the value respond-async.</span></div>
+            <div class="endpoint"><code>GET /jobs/{job_id}</code><span>Check a background download. HTTP 202 means it is still running.</span></div>
+            <div class="endpoint"><code>DELETE /jobs/{job_id}</code><span>Cancel a job or forget its result. Cached files stay available.</span></div>
             <div class="endpoint"><code>GET /health</code><span>Check server health</span></div>
-            <div class="endpoint"><code>GET /files/{video_id}/{filename}</code><span>Fetch a downloaded file</span></div>
+            <div class="endpoint"><code>GET /files/{video_id}/{filename}</code><span>Fetch the file or append ?stream=true for playback.</span></div>
         </div>
         <div class="hint">To enable the web interface, set <code>ENABLE_WEB_UI=true</code> and restart.</div>
     </main>

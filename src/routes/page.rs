@@ -58,6 +58,8 @@ mod tests {
 
         assert!(enabled.contains(r#"id="downloadForm""#));
         assert!(disabled.contains("POST /download"));
+        assert!(disabled.contains("GET /jobs/{job_id}"));
+        assert!(disabled.contains("DELETE /jobs/{job_id}"));
         assert!(!disabled.contains("downloadForm"));
         assert!(!disabled.contains("<script"));
     }
