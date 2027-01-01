@@ -45,7 +45,7 @@ If a source is broken, [open an issue](https://github.com/Valhalla-Development/S
 
 Snatchr uses [our Rust wrapper fork](https://github.com/Valhalla-Development/yt-dlp), based on [boul2gom/yt-dlp](https://github.com/boul2gom/yt-dlp), together with the [Python yt-dlp binary](https://github.com/yt-dlp/yt-dlp). Python yt-dlp supplies the site extractors. The Rust fork fixes how Snatchr reads metadata, selects formats, and downloads media: optional metadata, decimal durations and timestamps, unlabeled MP4 formats, protected CDN requests, DASH/HLS merging, silent video, audio-only sources, and output-directory handling.
 
-The fork retains upstream improvements while keeping these compatibility fixes. The crates.io package does not include our fork changes. Snatchr's Git dependency and `Cargo.lock` select the wrapper revision; the downloaded Python binary has its own version.
+Snatchr uses the fork for its media models, format selection, direct HTTP transfers and tool installation. Snatchr manages the yt-dlp and FFmpeg processes for metadata, extractor downloads and merging so that a deadline can stop the active process. The crates.io wrapper lacks the fork fixes. The Git dependency and `Cargo.lock` select the wrapper revision independently of the installed executables.
 
 ## 🎮 Features That Power Your Downloads
 
@@ -63,7 +63,7 @@ The fork retains upstream improvements while keeping these compatibility fixes. 
   <tr>
     <td width="50%">
       <h3>🌐 Modern Web Interface</h3>
-      <p>Beautiful, responsive web UI with video preview, download history, and drag-and-drop support.</p>
+      <p>Queue up to ten links, preview audio and video, and retry unfinished downloads.</p>
     </td>
     <td width="50%">
       <h3>🔧 Configurable Quality</h3>
@@ -87,7 +87,7 @@ The fork retains upstream improvements while keeping these compatibility fixes. 
     </td>
     <td width="50%">
       <h3>🎯 Request Tracking</h3>
-      <p>Unique job IDs for each request with full traceability from HTTP handler to download completion.</p>
+      <p>Match API responses to logs and poll or cancel long downloads using their job IDs.</p>
     </td>
   </tr>
 </table>
@@ -96,42 +96,19 @@ The fork retains upstream improvements while keeping these compatibility fixes. 
 
 - [Rust](https://rustup.rs/) with the current stable toolchain (edition 2024 and locked dependencies)
 
-## 🛠️ Setup Guide
-
 ## 🌐 Web Interface
 
-Snatchr includes a beautiful, modern web interface for easy video downloading!
+Open [localhost:3000](http://localhost:3000) after starting the server. Use a reachable host name in your browser even if the server listens on `0.0.0.0`. The interface, scripts and styles ship inside the server binary.
 
 https://github.com/user-attachments/assets/77745296-b7db-4814-93c2-5002b0eabd56
 
-### ✨ Features
-- **🎬 Instant Video Preview** - Watch downloaded videos directly in the browser with our sleek video player
-- **📋 Smart Download History** - Keep track of all your previous downloads with timestamps and file info
-- **🎨 Modern & Responsive** - Beautiful design that works perfectly on desktop, tablet, and mobile
-- **⚡ Lightning-Fast** - Just paste a supported media URL and watch your video download in seconds
-- **🎯 One-Click Downloads** - No complex settings, just pure simplicity and speed
+1. Paste or drop up to ten video or audio links, one per line. Press **Shift+Enter** for another line and **Enter** to submit.
+2. Snatchr skips duplicate links and processes the queue in order. **Stop after this file** leaves pending links in the field. Submit again to retry just the unfinished links.
+3. Preview the result, download the file or copy its link. Choose a recent item to play it again. If playback fails, use **Restore source link** to retry the download.
 
-### 🚀 How to Use
-1. Start your Snatchr server
-2. Open your browser and navigate to `http://localhost:3000`
-3. Paste a supported video or audio URL in the elegant input field
-4. Click "Download Video" and watch the magic happen!
+The last ten results and their source links stay in memory in the current tab. Reloading or signing out clears the list. Clearing history leaves files on the server. **Copy link** never includes credentials, so recipients still need access to protected servers.
 
-### 🎯 Pro Tips
-- **📋 Clipboard Integration** - Use the "Paste" button for instant URL pasting from your clipboard
-- **🎬 Instant Preview** - Downloaded videos appear immediately in the video player for instant gratification
-- **📱 Mobile-First** - The interface is optimized for mobile devices with touch-friendly controls
-- **🔄 Auto-Refresh** - The interface automatically updates to show your latest downloads
-
-### ⚠️ Important Note
-If you're running locally and your server is bound to `0.0.0.0`, some browsers and extensions may block video playback. Use `localhost` in your browser URL instead of `0.0.0.0` for the best experience.
-
-### 🔧 Configuration
-You can disable the web interface by setting the environment variable:
-```bash
-ENABLE_WEB_UI=false
-```
-When disabled, only the API endpoints will be available.
+Set `ENABLE_WEB_UI=false` to replace the form with a short API reference. The HTTP endpoints continue to work.
 
 ## 📱 iOS Shortcut (Beta)
 
@@ -153,9 +130,12 @@ Download videos directly from your Apple device with our iOS Shortcut integratio
 > **Note:** This shortcut is currently in beta. Please report any issues on our [GitHub Issues](https://github.com/Valhalla-Development/Snatchr/issues) page. 
 
 
+## 🛠️ Setup Guide
+
 <details>
 <summary>🐳 Deploy with Docker</summary>
 <br>
+
 1. Download the <a href="https://github.com/Valhalla-Development/Snatchr/blob/main/docker-compose.yml">docker-compose.yml</a> file or clone the repository:
 
    ```bash
@@ -163,19 +143,20 @@ Download videos directly from your Apple device with our iOS Shortcut integratio
    cd Snatchr
    ```
 
-2. Review and modify the environment variables in docker-compose.yml if needed (PORT, DOWNLOAD_DIR, etc.)
+2. Review [server configuration](#server-configuration) and restrict host exposure before starting the service.
 
 3. Run with Docker Compose:
    ```bash
-   docker-compose up -d
+   docker compose up -d
    ```
 
-4. The server will be available at <a href="http://localhost:3000">http://localhost:3000</a>
+4. With the default port, open <a href="http://localhost:3000">http://localhost:3000</a>.
 </details>
 
 <details>
 <summary>🚀 Build Locally (Rust)</summary>
 <br>
+
 1. <a href="https://github.com/Valhalla-Development/Snatchr/releases">Download</a> the latest release or clone the repository:
 
    ```bash
@@ -192,79 +173,126 @@ Download videos directly from your Apple device with our iOS Shortcut integratio
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    ```
 
-4. Rename or copy the `.env.example` > `.env` and fill in the required variables.
+4. Review the configuration defaults below. A local `.env` file is optional.
 
 5. Build the project:
    ```bash
-   cargo build --release
+   cargo build --release --locked
    ```
 
 6. Run the server:
    ```bash
-   cargo run --release
+   cargo run --release --locked
    ```
 </details>
 
+## Server configuration
+
+Environment variables take precedence over a local `.env` file. Restart after changes. Malformed limits, flags, tokens and external URLs stop startup and identify the setting. Unknown quality or codec preferences retain their existing fallback.
+
+| Setting | Native default | Purpose |
+| --- | --- | --- |
+| `HOST`, `PORT` | `0.0.0.0`, `3000` | Listen address and port. Use `HOST=127.0.0.1` for a local-only native server. |
+| `EXTERNAL_URL` | empty | Public base for returned file links, including any proxy prefix. Omit `/download` here. |
+| `USE_HTTPS` | `false` | Use HTTPS for generated links when no external URL is set. Configure TLS at your proxy. |
+| `SNATCHR_API_TOKEN` | empty | Optional shared bearer credential. Empty leaves anonymous access enabled. |
+| `ENABLE_WEB_UI` | `true` | Serve the download form. |
+| `DOWNLOAD_DIR` | `./downloads` | Dedicated writable media directory, created at startup even if cleanup is off. |
+| `CLEANUP_AFTER_MINUTES` | `10` | Retention since last use. Set to `0` to disable automatic cleanup. Compose defaults to `120`. |
+| `MAX_CONCURRENT_DOWNLOADS` | `5` | Server-wide limit across synchronous and background jobs, minimum 1. |
+| `TIMEOUT_SECONDS` | `300` | Deadline for each job, including extraction, minimum 1. Compose and the example environment use `600`. |
+| `ALLOW_PRIVATE_NETWORKS` | `false` | Opt in to local or private media hosts on a trusted network. |
+| `YTDLP_AUTO_UPDATE` | `true` | Check for yt-dlp updates at startup and daily. Missing tools still install on demand when disabled. |
+| `VIDEO_QUALITY`, `AUDIO_QUALITY` | `Best` | Choose `Best`, `High`, `Medium`, `Low` or `Worst` independently. |
+| `VIDEO_CODEC` | `VP9` | Choose `VP9`, `AVC1`, `AV1` or `Any`. |
+| `AUDIO_CODEC` | `Opus` | Choose `Opus`, `AAC`, `MP3` or `Any`. |
+
+### Access and network boundaries
+
+The default listener accepts anonymous requests from any network that can reach it. Access is shared across users, including cached files and jobs. Restrict the listener or firewall before exposing an instance. For shared access, set `SNATCHR_API_TOKEN` to a long, randomly generated value through your secret manager or server environment. Snatchr accepts 16 to 1024 visible ASCII characters without spaces. Use HTTPS and keep tokens out of URLs, logs and source control.
+
+- **API clients** send `Authorization: Bearer <token>` on download, job and file requests. This includes fetching the returned file. The stock iOS Shortcut requires anonymous access unless you adapt both requests to send this header.
+- **Browser clients** exchange the token at `POST /session` for a revocable, 12-hour HttpOnly cookie. `GET /session` reports whether authentication is required and the caller is signed in. `DELETE /session` signs out. HTTPS public URLs or `USE_HTTPS=true` enable the Secure cookie flag. Sessions are process-local and limited to 256. Restarting clears them.
+- **Reverse proxies** should route the UI, `/download`, `/jobs/`, `/files/`, `/session` and `/health` to the same instance. For a mount such as `https://example.org/snatchr`, set that exact server `EXTERNAL_URL` and strip `/snatchr` before forwarding. Preserve authorization, cookie, range and preference headers. The public health probe reports process liveness independently of authentication and upstream availability.
+
+HTTP(S) media links with embedded credentials are rejected. By default, Snatchr checks submitted hosts and selected stream URLs for non-public addresses before fetching. If you previously downloaded from a LAN server, review `ALLOW_PRIVATE_NETWORKS`. Extractors can follow redirects, resolve a host again or fetch additional resources. Enforce outbound network restrictions independently, especially on shared instances. See [OWASP guidance on outbound request filtering](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+
+### Docker and tools
+
+Compose publishes `PORT` on the same host and container port. Set `SNATCHR_BIND_ADDRESS=127.0.0.1` to limit host exposure. The existing `./downloads:/app/downloads` bind mount stays in place. Use a dedicated directory and one writer per volume. The image supports UID/GID `10001:10001` if the host directory is writable by that user. Existing bind mounts keep their ownership.
+
+The supplied Compose file points at the published image. To test a local checkout, build with `docker build -t snatchr:local .` and use that image in a local Compose override. Check interpolation with `docker compose config --quiet`. Avoid printing expanded configuration when a credential is present. Allow at least 35 seconds for active requests to drain on shutdown.
+
+Snatchr reuses `libs/yt-dlp` and `libs/ffmpeg` in the working directory. Preinstall trusted executable versions of both tools and disable auto-update to control versions or avoid installation requests. In Docker, mount them under `/app/libs`. The Rust wrapper revision is locked separately from these executables. The first tool installation requires outbound access to the release hosts. An update failure leaves the server available for cached requests.
+
+The pinned wrapper still depends on `zip` v8.6.0. Its FFmpeg installer reads entries individually from a release archive. It does not accept ZIP uploads. [RustSec lists archive extraction advisories](https://rustsec.org/advisories/RUSTSEC-2026-0546.html) with fixes outside the wrapper's current dependency range. Preinstalling FFmpeg avoids this installation path. The wrapper also pulls in [chrono](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) and [paste](https://rustsec.org/advisories/RUSTSEC-2024-0436.html), which have maintenance notices. Recheck these dependencies when updating the fork.
+
 ## 📡 API Usage
 
-### Download video or audio
+### Download one video or audio item
+
 ```bash
 curl -X POST "http://localhost:3000/download" \
   -H "Content-Type: application/json" \
   -d '{"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'
 ```
 
-**Response:**
+The default request waits for completion. With `EXTERNAL_URL=http://localhost:3000`, a successful response looks like this.
+
 ```json
 {
   "success": true,
-  "file_url": "http://localhost:3000/files/dQw4w9WgXcQ/file_name.mp4"
+  "file_url": "http://localhost:3000/files/youtube~dQw4w9WgXcQ/file_name.mp4",
+  "job_id": "0cba7926-bc39-4b0b-b755-8bb45e2a4e3f",
+  "cached": false
 }
 ```
 
-Send one public media URL in the `url` field. Snatchr downloads one item rather than a playlist. Video responses normally point to an MP4; audio-only sources such as SoundCloud retain the selected audio container, for example M4A. Use the returned `file_url` instead of assuming a file extension.
+Send a single public media URL, up to 16 KiB, in a JSON body up to 64 KiB. Snatchr requests one item per link. Use the returned `file_url` directly. Audio-only sources can return containers such as M4A. Fetch the file with GET, append `?stream=true` for inline playback or use HEAD to inspect it. Single byte ranges support seeking and resuming.
 
-Check the JSON `success` field. Download errors can return HTTP 200 with `success: false` and an `error` message. A successful response means the file is available at the returned URL until cleanup removes it.
+Always check `success`. For compatibility, an invalid link, an extractor failure or a timeout can return HTTP 200 with `success: false`, `code` and `error`. Request errors use HTTP 400, 413, 415 or 422. Missing or invalid authentication returns 401. When capacity is full, HTTP 429 includes a `Retry-After` delay in seconds. Every routed response includes `X-Request-Id`. The initial download request ID matches its job ID in the logs.
 
-## 🧹 Automatic Cleanup
+### Background downloads
 
-The server automatically cleans up old downloads based on your `CLEANUP_AFTER_MINUTES` setting. Cleanup runs periodically in the background and logs all operations.
+Add `Prefer: respond-async` to the same POST to avoid a long-running HTTP connection. The web interface uses this mode. The usual validation, access and concurrency checks run before acceptance.
 
-## ⚡ Smart Caching System
+| Request | Result |
+| --- | --- |
+| `POST /download` with the preference | HTTP 202 with `job_id`, `status: "running"` and a relative `Location` resolved against the request URL. |
+| `GET /jobs/{job_id}` | HTTP 202 while running. Wait for `Retry-After` before polling again. A finished job returns the same result as a synchronous download. |
+| `DELETE /jobs/{job_id}` | HTTP 204 cancels a running job or forgets its result. Published files stay cached. |
+| Unknown, removed or expired job | HTTP 404. |
 
-Snatchr features intelligent video caching that dramatically improves performance:
+Retry interrupted status requests with GET. A second POST starts a separate request. Results are held in memory for up to ten minutes, capped at 256 completed jobs. Restarting clears job state. A result records the outcome at completion. File retention is independent.
 
-### 🎯 How It Works
-- **Video ID Caching**: Media is stored using a platform ID extracted from the URL when possible, otherwise the canonical ID returned by yt-dlp
-- **Instant Returns**: If completed media is already cached, it's returned immediately without re-downloading
-- **Bandwidth Savings**: Reuse downloads until cleanup removes them
-- **Basic Validation**: Incomplete temporary files and files below the minimum size are excluded from cache hits
+## 🧹 Cache and cleanup
 
-### 📁 Cache Structure
-```
-downloads/
-├── dQw4w9WgXcQ/          # Video ID directory
-│   └── video_title.mp4   # Cached video file
-├── zwMEhBq4kYM/          # Another video ID
-│   └── another_video.mp4
-└── cache/                # System cache (preserved)
-```
-
-### 🚀 Performance Benefits
-- **First Download**: Normal speed (downloads and caches)
-- **Subsequent Downloads**: Instant! (returns cached file)
-- **Multiple Users**: Share cached content across all users
-- **Server Efficiency**: Reduced bandwidth and processing load
+- New platform entries use directories such as `youtube~dQw4w9WgXcQ`. Existing platform ID directories and direct file links remain usable without a migration. Generic media links use a digest of the full URL to distinguish identical filenames from different locations.
+- Completed files of at least 1 KiB are eligible for reuse. Snatchr publishes from a private staging directory after the download finishes. A second request for the same ID can reuse the first result.
+- Cache hits, downloads and previews refresh `.last_accessed`. Cleanup checks at startup and periodically, skips active jobs, and leaves unrelated files, mixed folders, symlinks and the reserved `cache/` directory alone. Unmarked legacy media becomes eligible after its first use. Keep personal media outside `DOWNLOAD_DIR`.
+- Disabling cleanup leaves storage management to the operator. Keep an eye on free disk space, especially for large queues.
 
 ## Tests
 
-Run the regular regression tests:
+Run the local checks from the repository root.
 
 ```bash
+cargo fmt --all -- --check
+cargo check --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+bun test src/routes/download.test.js
+cargo build --release --locked
+docker compose config --quiet
 ```
 
-The opt-in tests download actual public examples from all seven confirmed sources, decode the media with `libs/ffmpeg`, and verify cache reuse. Reddit includes both an audio/video example and a silent example. Ensure `libs/yt-dlp` and `libs/ffmpeg` are installed, then run serially because the tests temporarily change process-wide configuration:
+On Unix, the following opt-in test uses `yt-dlp`, `ffmpeg` and `curl` on PATH. It starts the real binary in an isolated directory, downloads synthetic video and audio from a loopback source, checks offline cache reuse and byte ranges, and decodes both files.
+
+```bash
+cargo test --locked --test local_media -- --ignored
+```
+
+The separate live tests download public examples from all seven confirmed sources. They require `libs/yt-dlp` and `libs/ffmpeg` and depend on upstream availability. Run them serially to limit concurrent network requests.
 
 ```bash
 cargo test --locked downloads_real_ -- --ignored --test-threads=1
