@@ -44,6 +44,16 @@ impl Drop for StageDir {
     }
 }
 
+/// A failed or cancelled first attempt can leave an empty cache directory.
+/// The non-recursive removal succeeds only if no files were published.
+struct NewCacheDir<'a>(&'a Path);
+
+impl Drop for NewCacheDir<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir(self.0);
+    }
+}
+
 async fn publish_binary(
     staged: &Path,
     target: &Path,
@@ -370,13 +380,16 @@ async fn save_media(
             check_destination(target, config.allow_private_networks).await?;
         }
     }
-    match tokio::fs::create_dir(dir).await {
-        Ok(()) => {}
+    let _new_dir = match tokio::fs::create_dir(dir).await {
+        Ok(()) => Some(NewCacheDir(dir)),
         Err(e)
             if e.kind() == std::io::ErrorKind::AlreadyExists
-                && tokio::fs::symlink_metadata(dir).await?.is_dir() => {}
+                && tokio::fs::symlink_metadata(dir).await?.is_dir() =>
+        {
+            None
+        }
         Err(e) => return Err(e.into()),
-    }
+    };
     // Isolate wrapper fragments, FFmpeg inputs and partial results. Dropping
     // the job only removes its own staging directory, even after a timeout.
     let stage = StageDir::new(dir, "partial").await?;
@@ -767,6 +780,44 @@ esac
         assert_eq!(fs::metadata(file).unwrap().len(), 2048);
         assert!(dir.join(".last_accessed").is_file());
         assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failed_media_jobs_only_discard_their_own_files() {
+        let root = TempDownloadDir::new();
+        let libraries = mock_tools(
+            &root.0,
+            r#"
+while [ "$1" != "-o" ]; do shift; done
+printf 'fragment' > "$2.part"
+exit 1
+"#,
+        );
+        let video: Video = serde_json::from_value(serde_json::json!({
+            "id": "item", "title": "title", "extractor": "test", "extractor_key": "Test",
+            "_version": {"version": "1", "repository": "test"},
+            "formats": [{"format_id": "audio", "format": "audio", "acodec": "mp4a", "ext": "m4a", "http_headers": {}}]
+        })).unwrap();
+        let url = "https://media.example.org/item";
+        let dir = root.0.join("entry");
+        let config = Config::default();
+        assert!(
+            save_media(&config, &libraries, url, &video, &dir)
+                .await
+                .is_err()
+        );
+        assert!(!dir.exists());
+
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("notes.txt"), "keep").unwrap();
+        assert!(
+            save_media(&config, &libraries, url, &video, &dir)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(dir.join("notes.txt")).unwrap(), "keep");
     }
 
     #[cfg(unix)]
