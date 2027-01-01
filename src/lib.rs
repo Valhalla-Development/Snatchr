@@ -4,6 +4,7 @@ use axum::{
 };
 use std::sync::Arc;
 use tokio::{net::TcpListener, sync::Semaphore};
+use tokio_util::sync::CancellationToken;
 
 mod config;
 use config::Config;
@@ -64,11 +65,53 @@ pub async fn run_server() {
 
     // Print the styled startup banner only after the server is ready.
     logger::print_banner(&config);
-    let app = router(AppState::new(config));
-    tokio::spawn(start_cleanup_scheduler());
-    tokio::spawn(start_ytdlp_update_scheduler());
+    let state = AppState::new(config);
+    let cleanup = tokio::spawn(start_cleanup_scheduler());
+    let updater = state
+        .config
+        .ytdlp_auto_update
+        .then(|| tokio::spawn(start_ytdlp_update_scheduler()));
 
-    axum::serve(listener, app)
+    // SIGTERM is Docker's default stop signal. Stop accepting work immediately,
+    // then let in-flight downloads and file responses drain for a bounded time.
+    let shutdown = CancellationToken::new();
+    let server = axum::serve(listener, router(state))
+        .with_graceful_shutdown(shutdown.clone().cancelled_owned())
+        .into_future();
+    tokio::pin!(server);
+    let result = tokio::select! {
+        result = &mut server => Some(result),
+        () = shutdown_signal() => {
+            tracing::info!("Shutdown requested, draining active requests");
+            shutdown.cancel();
+            cleanup.abort();
+            if let Some(task) = &updater { task.abort(); }
+            tokio::time::timeout(std::time::Duration::from_secs(35), server).await.ok()
+        }
+    };
+    cleanup.abort();
+    if let Some(task) = updater {
+        task.abort();
+    }
+    match result {
+        Some(Ok(())) => tracing::info!("Server stopped"),
+        Some(Err(error)) => panic!("HTTP server failed: {error}"),
+        None => tracing::warn!("Shutdown grace period elapsed"),
+    }
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).expect("Could not listen for SIGTERM");
+        tokio::select! {
+            _ = term.recv() => {},
+            _ = tokio::signal::ctrl_c() => {},
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c()
         .await
-        .expect("HTTP server failed");
+        .expect("Could not listen for Ctrl+C");
 }

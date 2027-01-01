@@ -27,6 +27,9 @@ pub(crate) fn is_incomplete_media_file(path: &std::path::Path) -> bool {
 use std::path::Path;
 use tokio::{fs, sync::Mutex};
 
+/// Readers use installed binaries while only the updater may replace them.
+pub(crate) static BINARY_LOCK: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 /// Bound lock memory independently of the number of distinct URLs. A collision
 /// only serializes unrelated work. Cleanup skips any busy stripe for this pass.
 pub(crate) fn cache_lock(id: &str) -> &'static Mutex<()> {

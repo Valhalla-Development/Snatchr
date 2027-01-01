@@ -136,6 +136,7 @@ pub struct Config {
 
     // Web interface settings
     pub enable_web_ui: bool,
+    pub ytdlp_auto_update: bool,
 }
 
 /*
@@ -158,6 +159,7 @@ impl Default for Config {
             max_concurrent_downloads: 5,
             timeout_seconds: 300, // 5 minutes
             enable_web_ui: true,
+            ytdlp_auto_update: true,
         }
     }
 }
@@ -191,6 +193,7 @@ impl Config {
             ),
             timeout_seconds: parse_env("TIMEOUT_SECONDS", default.timeout_seconds),
             enable_web_ui: parse_env("ENABLE_WEB_UI", default.enable_web_ui),
+            ytdlp_auto_update: parse_env("YTDLP_AUTO_UPDATE", default.ytdlp_auto_update),
         }
     }
 

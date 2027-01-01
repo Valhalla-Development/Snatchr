@@ -1,82 +1,47 @@
-/*
- * Keeps the yt-dlp binary current.
- *
- * Reuses libs/ when present, then runs `yt-dlp --update` on boot and once a day.
- * Failures are logged and ignored so the server stays up.
- */
-
-use std::path::PathBuf;
+//! Reuse libs/ when present. Check for updates on boot and daily. Failure
+//! should never prevent the server from serving cached media.
+use std::process::Stdio;
 use std::time::Duration;
-
+use tokio::{process::Command, time};
 use tracing::{info, warn};
-use yt_dlp::Downloader;
 
-use crate::config::Config;
+use crate::{handlers::downloader::ensure_binaries, utils::BINARY_LOCK};
 
 const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(180);
 
-fn yt_dlp_binary_path() -> PathBuf {
-    let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
-    PathBuf::from("libs").join(name)
-}
-
-/// Ensure binaries exist, then ask yt-dlp to self-update and log the result.
 async fn update_ytdlp() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let config = Config::from_env();
-    let libraries_dir = PathBuf::from("libs");
-    let output_dir = PathBuf::from(&config.download_dir);
-
-    // Install only if missing; we capture `--update` output ourselves for clearer logs.
-    Downloader::with_new_binaries(libraries_dir, output_dir)
-        .await?
-        .build()
-        .await?;
-
-    let binary = yt_dlp_binary_path();
-    let output = tokio::process::Command::new(&binary)
+    let libs = ensure_binaries().await?;
+    // Never echo subprocess output, which can contain proxy credentials.
+    let status = Command::new(libs.youtube)
         .arg("--update")
-        .output()
+        .env_remove("SNATCHR_API_TOKEN")
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
         .await?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let combined = format!("{stdout}{stderr}");
-    let detail = combined.trim();
-
-    if !output.status.success() {
-        return Err(format!("yt-dlp --update failed: {detail}").into());
+    if !status.success() {
+        return Err("yt-dlp update failed".into());
     }
-
-    let lower = detail.to_ascii_lowercase();
-    if lower.contains("up to date") {
-        info!(detail, "yt-dlp is already up to date");
-    } else if lower.contains("updated") {
-        info!(detail, "yt-dlp update installed");
-    } else {
-        info!(detail, "yt-dlp update check finished");
-    }
-
+    info!("yt-dlp update check finished");
     Ok(())
 }
 
-/// Runs an update immediately, then every 24 hours.
 pub async fn start_ytdlp_update_scheduler() {
     info!("yt-dlp update scheduler started");
-
-    if let Err(e) = update_ytdlp().await {
-        warn!(error = %e, "yt-dlp update check failed (boot)");
-    }
-
-    let mut interval_timer = tokio::time::interval(UPDATE_EVERY);
-    // First tick completes immediately; skip it so the next wait is a full day.
-    interval_timer.tick().await;
-
     loop {
-        interval_timer.tick().await;
-        info!("Running scheduled yt-dlp update check");
-
-        if let Err(e) = update_ytdlp().await {
-            warn!(error = %e, "yt-dlp update check failed");
+        // Skip a busy pass instead of starving new jobs behind an update.
+        if let Ok(_guard) = BINARY_LOCK.try_write() {
+            match time::timeout(UPDATE_TIMEOUT, update_ytdlp()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => warn!("yt-dlp update failed, check network and libs permissions"),
+                Err(_) => warn!("yt-dlp update check timed out"),
+            }
+        } else {
+            info!("Downloads in progress, skipping yt-dlp update");
         }
+        time::sleep(UPDATE_EVERY).await;
     }
 }
