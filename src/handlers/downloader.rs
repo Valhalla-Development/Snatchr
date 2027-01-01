@@ -33,7 +33,12 @@ struct StageDir(PathBuf);
 impl StageDir {
     async fn new(parent: &Path, prefix: &str) -> std::io::Result<Self> {
         let path = parent.join(format!(".{prefix}-{}", Uuid::new_v4()));
-        tokio::fs::create_dir(&path).await?;
+        let mut builder = tokio::fs::DirBuilder::new();
+        // Unpacked tools and in-progress streams are private to this process
+        // even when the containing volume is readable by other accounts.
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.create(&path).await?;
         Ok(Self(path))
     }
 }
@@ -142,14 +147,28 @@ async fn reserve(
     root: &Path,
     key: &CacheKey,
 ) -> Result<(tokio::sync::MutexGuard<'static, ()>, Option<PathBuf>), DownloadError> {
-    if let Some(id) = &key.legacy
-        && is_safe_id(id)
+    let guard = cache_lock(&key.id).lock().await;
+    let path = find_cached_media(root, &key.id).await?;
+    // Never let a legacy numeric ID shadow a provider-specific result.
+    let Some(id) = key.legacy.as_deref().filter(|id| is_safe_id(id)) else {
+        return Ok((guard, path));
+    };
+    if path.is_some()
+        || !tokio::fs::symlink_metadata(root.join(id))
+            .await
+            .is_ok_and(|meta| meta.is_dir())
     {
-        let guard = cache_lock(id).lock().await;
+        return Ok((guard, path));
+    }
+
+    drop(guard);
+    {
+        let legacy_guard = cache_lock(id).lock().await;
         if let Some(path) = find_cached_media(root, id).await? {
-            return Ok((guard, Some(path)));
+            return Ok((legacy_guard, Some(path)));
         }
     }
+    // A concurrent job may have published while we checked the old location.
     let guard = cache_lock(&key.id).lock().await;
     let path = find_cached_media(root, &key.id).await?;
     Ok((guard, path))
@@ -672,6 +691,32 @@ mod tests {
         assert!(video_dir.join(".last_accessed").is_file());
 
         assert_eq!(path, cached_file);
+    }
+
+    #[tokio::test]
+    async fn prefers_an_exact_source_when_legacy_and_scoped_entries_coexist() {
+        let root = TempDownloadDir::new();
+        let key = CacheKey::for_url("https://vimeo.com/123").unwrap();
+        for name in ["123", &key.id] {
+            let dir = root.0.join(name);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("clip.mp4"), vec![1; 2048]).unwrap();
+        }
+        let (_guard, result) = reserve(&root.0, &key).await.unwrap();
+        assert_eq!(result.unwrap(), root.0.join(&key.id).join("clip.mp4"));
+        assert!(!root.0.join("123/.last_accessed").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stages_media_and_tools_in_private_directories() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = TempDownloadDir::new();
+        for kind in ["install", "partial"] {
+            let stage = StageDir::new(&root.0, kind).await.unwrap();
+            let permissions = fs::metadata(&stage.0).unwrap().permissions();
+            assert_eq!(permissions.mode() & 0o077, 0);
+        }
     }
 
     #[test]
