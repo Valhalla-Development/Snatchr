@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidVideoUrl, mediaLinks, parseQueue, runQueue, sessionRequest } from './download.js';
+import { isValidVideoUrl, mediaLinks, parseQueue, runQueue, sessionRequest, startDownload } from './download.js';
 
 test('accepts HTTP media links without credentials', () => {
     assert.equal(isValidVideoUrl('https://example.org/watch?v=test'), true);
@@ -88,4 +88,85 @@ test('only sign-in sends the token and never redirects it or adds it to a URL', 
         assert.equal(request.headers.has('authorization'), method === 'POST');
         assert.equal(request.body, null);
     }
+});
+
+const page = 'https://example.org/snatchr/';
+const source = 'https://media.example.org/movie';
+const jobId = crypto.randomUUID();
+const accepted = () => Response.json({ job_id: jobId, status: 'running' }, {
+    status: 202, headers: { Location: 'https://other.example.org/' }
+});
+const immediate = async () => {};
+
+test('accepts synchronous download responses without polling or deleting a job', async () => {
+    const calls = [];
+    const task = startDownload(page, source, async (url, options) => {
+        calls.push(url.href);
+        assert.equal(options.headers.Prefer, 'respond-async');
+        assert.deepEqual(JSON.parse(options.body), { url: source });
+        return Response.json({ success: true });
+    }, immediate);
+    assert.deepEqual(await (await task.result).json(), { success: true });
+    await task.cancel();
+    assert.deepEqual(calls, [page + 'download']);
+});
+
+test('polls the same-origin job and retries transient reads without resubmitting', async () => {
+    const calls = [];
+    const intervals = [];
+    const task = startDownload(page, source, async (url, options) => {
+        calls.push(url.href);
+        assert.equal(options.mode, 'same-origin');
+        assert.equal(options.redirect, 'error');
+        if (calls.length === 1) return accepted();
+        assert.equal(options.body, undefined);
+        if (calls.length === 2) throw new TypeError('offline');
+        if (calls.length === 3) return new Response(null, { status: 502 });
+        if (calls.length === 4) return accepted();
+        return new Response(null, { status: 401 });
+    }, async ms => intervals.push(ms));
+    assert.equal((await task.result).status, 401);
+    assert.deepEqual(intervals, [150, 1200, 1200, 1200]);
+    assert.deepEqual(calls, [page + 'download', ...Array(4).fill(page + 'jobs/' + jobId)]);
+});
+
+test('limits retry attempts and rejects unexpected job paths', async () => {
+    let polls = 0;
+    const unavailable = startDownload(page, source, async (url, options) => {
+        if (options.method === 'POST') return accepted();
+        polls++;
+        return new Response(null, { status: 503 });
+    }, immediate);
+    assert.equal((await unavailable.result).status, 503);
+    assert.equal(polls, 4);
+
+    const invalid = startDownload(page, source, async () => {
+        return Response.json({ job_id: '../bad', status: 'running' }, { status: 202 });
+    }, immediate);
+    await assert.rejects(invalid.result, /invalid download job/);
+});
+
+test('explicit cancellation stops polling and deletes the job even during a delay', async () => {
+    let release;
+    let started;
+    const calls = [];
+    const pending = new Promise(resolve => { started = resolve; });
+    const task = startDownload(page, source, async (url, options) => {
+        calls.push([url.href, options.method]);
+        if (options.method === 'POST') return accepted();
+        throw new TypeError('unreachable');
+    }, () => new Promise(resolve => { release = resolve; started(); }));
+    await pending;
+    await task.cancel();
+    release();
+    await assert.rejects(task.result, { name: 'AbortError' });
+    assert.deepEqual(calls, [[page + 'download', 'POST'], [page + 'jobs/' + jobId, 'DELETE']]);
+});
+
+test('a completed async job returns the original download result', async () => {
+    const completed = { success: true, cached: true, file_url: page + 'files/id/movie.mp4' };
+    const task = startDownload(page, source, async (url, options) => {
+        return options.method === 'POST' ? accepted() : Response.json(completed);
+    }, immediate);
+    assert.deepEqual(await (await task.result).json(), completed);
 });

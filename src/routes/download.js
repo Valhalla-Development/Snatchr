@@ -17,6 +17,64 @@ export function sessionRequest(page, method = 'GET', token) {
     });
 }
 
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Older servers return the result immediately. Only an accepted job may be
+// polled, and only that GET is safe to retry after a network interruption.
+export function startDownload(page, url, send = fetch, wait = delay) {
+    const controller = new AbortController();
+    const options = { mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal };
+    let job;
+
+    async function run() {
+        const response = await send(localUrl('download', page), {
+            ...options,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Prefer: 'respond-async' },
+            body: JSON.stringify({ url })
+        });
+        if (response.status !== 202) return response;
+        const pending = await response.json().catch(() => null);
+        const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+        if (pending?.status !== 'running' || typeof pending.job_id !== 'string' || !uuid.test(pending.job_id)) {
+            throw new Error('The server returned an invalid download job.');
+        }
+        // Never follow a supplied Location header or expose the source URL in a poll.
+        job = localUrl('jobs/' + pending.job_id, page);
+        let interval = 150;
+        let failures = 0;
+        while (true) {
+            await wait(interval);
+            interval = 1200;
+            if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+            try {
+                const poll = await send(job, options);
+                if (poll.status >= 500 && ++failures <= 3) continue;
+                if (poll.status !== 202) return poll;
+                const status = await poll.json();
+                if (status.status !== 'running' || status.job_id !== pending.job_id) {
+                    throw new Error('The server returned an invalid job status.');
+                }
+                failures = 0;
+            } catch (error) {
+                if (controller.signal.aborted || ++failures > 3) throw error;
+            }
+        }
+    }
+
+    async function cancel() {
+        controller.abort();
+        if (!job) return;
+        // Give cancellation a short chance before revoking the session cookie.
+        try {
+            await send(job, { ...options, method: 'DELETE', signal: AbortSignal.timeout(1500) });
+        } catch {
+            // Signing out must still work if the job is already gone or unreachable.
+        }
+    }
+    return { result: run().finally(() => { job = undefined; }), cancel };
+}
+
 export function isValidVideoUrl(url) {
     if (!/^https?:\/\/[^/]/i.test(url) || /[\s\\\x00-\x1f\x7f]/.test(url)) return false;
     try {
@@ -178,7 +236,7 @@ function init() {
     signOut.addEventListener('click', async () => {
         signOut.disabled = true;
         queue?.abort();
-        activeRequest?.abort();
+        await activeRequest?.cancel();
         try {
             const response = await fetch(sessionRequest(location.href, 'DELETE'));
             if (!response.ok) throw new Error('Unable to sign out.');
@@ -469,14 +527,8 @@ function init() {
     }
 
     async function download(url) {
-        activeRequest = new AbortController();
-        const response = await fetch(localUrl('download'), {
-            method: 'POST',
-            signal: activeRequest.signal,
-            mode: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url })
-        });
+        activeRequest = startDownload(location.href, url);
+        const response = await activeRequest.result;
         if (response.status === 401) {
             queue.abort();
             updateSession({ required: true, authenticated: false });
