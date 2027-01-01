@@ -42,7 +42,7 @@ async fn post(base: &str, url: &str) -> Value {
 
 #[tokio::test]
 #[ignore = "requires FFmpeg, yt-dlp and curl on PATH"]
-async fn local_video_download_stream_and_offline_cache() {
+async fn local_media_download_stream_and_offline_cache() {
     let path = env::temp_dir().join(format!("snatchr-test-{}", Uuid::new_v4()));
     fs::create_dir(&path).unwrap();
     let workspace = Workspace(path);
@@ -52,7 +52,9 @@ async fn local_video_download_stream_and_offline_cache() {
         symlink(tool(name), dir.join("libs").join(name)).unwrap();
     }
 
+    // Same stem, different containers. Generic extractor IDs can be identical.
     let clip = dir.join("sample.mp4");
+    let track = dir.join("sample.m4a");
     let status = Command::new("ffmpeg")
         .args([
             "-nostdin",
@@ -62,21 +64,32 @@ async fn local_video_download_stream_and_offline_cache() {
             "lavfi",
             "-i",
             "testsrc2=size=160x120:rate=5",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-map",
+            "0:v",
             "-frames:v",
             "5",
             "-c:v",
             "mpeg4",
         ])
         .arg(&clip)
+        .args(["-map", "1:a", "-t", "5", "-c:a", "aac"])
+        .arg(&track)
         .status()
         .await
         .unwrap();
     assert!(status.success());
 
     let source = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/sample.mp4", source.local_addr().unwrap());
+    let origin = format!("http://{}", source.local_addr().unwrap());
+    let url = format!("{origin}/sample.mp4");
     let source_server = tokio::spawn(async move {
-        let router = Router::new().route_service("/sample.mp4", ServeFile::new(clip));
+        let router = Router::new()
+            .route_service("/sample.mp4", ServeFile::new(clip))
+            .route_service("/sample.m4a", ServeFile::new(track));
         axum::serve(source, router).await.unwrap();
     });
 
@@ -117,6 +130,10 @@ async fn local_video_download_stream_and_offline_cache() {
 
     let first = post(&base, &url).await;
     assert_eq!(first["cached"], false);
+    let audio = post(&base, &format!("{origin}/sample.m4a")).await;
+    assert_eq!(audio["cached"], false);
+    let audio_url = audio["file_url"].as_str().unwrap();
+    assert!(audio_url.ends_with(".m4a"));
     source_server.abort();
     let cached = post(&base, &url).await;
     assert_eq!(cached["cached"], true);
@@ -145,26 +162,25 @@ async fn local_video_download_stream_and_offline_cache() {
         bytes.stdout,
         &fs::read(dir.join("sample.mp4")).unwrap()[..32]
     );
-    let decoded = Command::new("ffmpeg")
-        .env_remove("http_proxy")
-        .env_remove("HTTP_PROXY")
-        .args([
-            "-rw_timeout",
-            "5000000",
-            "-nostdin",
-            "-v",
-            "error",
-            "-i",
-            file_url,
-            "-frames:v",
-            "5",
-            "-f",
-            "null",
-            "-",
-        ])
-        .status()
-        .await
-        .unwrap();
-    assert!(decoded.success());
+    for (file, stream) in [(file_url, "0:v:0"), (audio_url, "0:a:0")] {
+        assert!(file.starts_with(&format!("{base}/files/")));
+        let decoded = Command::new("ffmpeg")
+            .env_remove("http_proxy")
+            .env_remove("HTTP_PROXY")
+            .args([
+                "-rw_timeout",
+                "5000000",
+                "-nostdin",
+                "-v",
+                "error",
+                "-i",
+                file,
+            ])
+            .args(["-map", stream, "-t", "1", "-f", "null", "-"])
+            .status()
+            .await
+            .unwrap();
+        assert!(decoded.success());
+    }
     app.kill().await.unwrap();
 }

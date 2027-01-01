@@ -16,7 +16,7 @@ use yt_dlp::client::deps::{Libraries, LibraryInstaller};
 use yt_dlp::client::streams::selection::VideoSelection;
 use yt_dlp::model::{
     Video,
-    format::{Format, Protocol},
+    format::{Extension, Format, Protocol},
 };
 
 type DownloadError = Box<dyn std::error::Error + Send + Sync>;
@@ -362,11 +362,26 @@ async fn save_media(
     dir: &Path,
 ) -> Result<PathBuf, DownloadError> {
     let picture = video.select_video_format(config.video_quality, config.video_codec.clone());
-    let audio = if picture.is_some_and(|v| v.format_type().is_audio_and_video()) {
+    let mut audio = if picture.is_some_and(|v| v.format_type().is_audio_and_video()) {
         None
     } else {
         video.select_audio_format(config.audio_quality, config.audio_codec.clone())
     };
+    if picture.is_none() && audio.is_none() {
+        // The generic extractor sometimes omits acodec on direct M4A links.
+        // Only fall back to unambiguous audio containers with a source URL.
+        audio = video.formats.iter().find(|track| {
+            track.download_info.url.is_some()
+                && matches!(
+                    track.download_info.ext,
+                    Extension::M4A
+                        | Extension::Mp3
+                        | Extension::Aac
+                        | Extension::Wav
+                        | Extension::Flac
+                )
+        });
+    }
     let extension = match (picture, audio) {
         (None, None) => return Err("No compatible media format available".into()),
         (None, Some(track)) => track.download_info.ext.as_str(),
