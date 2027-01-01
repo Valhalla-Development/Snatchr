@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidVideoUrl, mediaLinks, parseQueue, queueSummary, runQueue, sessionRequest, startDownload } from './download.js';
+import { isValidVideoUrl, mediaInfo, mediaLinks, parseQueue, queueSummary, runQueue, sessionRequest, startDownload } from './download.js';
 
 test('accepts HTTP media links without credentials', () => {
     assert.equal(isValidVideoUrl('https://example.org/watch?v=test'), true);
@@ -220,4 +220,13 @@ test('cancelling a job preserves current and pending links without a raw browser
         throw new DOMException('Cancelled', 'AbortError');
     }, controller.signal);
     assert.deepEqual(result, { remaining: links, errors: [] });
+});
+
+test('media details use preview dimensions and duration without disclosing URL paths or parameters', () => {
+    const video = { source: 'https://media.example.org/watch/123?q=private', audio: false };
+    assert.equal(mediaInfo(video), 'Video · media.example.org');
+    assert.equal(mediaInfo(video, { duration: Infinity, videoWidth: 0 }), 'Video · media.example.org');
+    assert.equal(mediaInfo(video, { videoWidth: 1080, videoHeight: 1920, duration: 3599.9 }),
+        'Video · media.example.org · 1080 × 1920 · 1:00:00');
+    assert.equal(mediaInfo({ ...video, audio: true }, { duration: 123.2 }), 'Audio · media.example.org · 2:03');
 });

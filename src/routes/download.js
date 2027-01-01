@@ -171,6 +171,22 @@ export function mediaLinks(value, page) {
     return { name, audio, link, file: file.href };
 }
 
+// Metadata comes from the existing local preview, without an extra file request.
+export function mediaInfo(item, media) {
+    const parts = [item.audio ? 'Audio' : 'Video', new URL(item.source).hostname];
+    if (!item.audio && media?.videoWidth && media.videoHeight) {
+        parts.push(media.videoWidth + ' × ' + media.videoHeight);
+    }
+    if (Number.isFinite(media?.duration) && media.duration > 0) {
+        const seconds = Math.round(media.duration);
+        const hours = Math.floor(seconds / 3600);
+        const minutes = Math.floor(seconds / 60) % 60;
+        const pad = n => String(n).padStart(2, '0');
+        parts.push((hours ? hours + ':' + pad(minutes) : minutes) + ':' + pad(seconds % 60));
+    }
+    return parts.join(' · ');
+}
+
 function init() {
     const byId = id => document.getElementById(id);
     const form = byId('downloadForm');
@@ -544,11 +560,13 @@ function init() {
             if (item === selected) continue;
             const row = byId('historyItem').content.cloneNode(true);
             const select = row.querySelector('button');
-            select.setAttribute('aria-label', 'Preview ' + item.name);
+            const details = new URL(item.source).hostname + ' · ' + item.time + (item.cached ? ' · Cached' : '');
+            select.classList.toggle('audio', item.audio);
             select.title = 'Preview ' + item.name;
+            select.setAttribute('aria-label', select.title + ' · ' + details);
             select.addEventListener('click', () => showResult(item));
             row.querySelector('.history-name').textContent = item.name;
-            row.querySelector('.history-time').textContent = item.time + (item.cached ? ' · Cached' : '');
+            row.querySelector('.history-time').textContent = details;
             const link = row.querySelector('a');
             link.href = item.file;
             link.title = 'Download ' + item.name;
@@ -581,8 +599,10 @@ function init() {
             media.load();
             media.remove();
         }
+        clearTimeout(copyTimer);
         selected = undefined;
         result.hidden = true;
+        byId('mediaInfo').textContent = '';
         byId('fileName').textContent = '';
         byId('downloadFile').removeAttribute('href');
         byId('manualCopy').hidden = true;
@@ -596,14 +616,19 @@ function init() {
         selected = item;
         byId('resultTitle').textContent = item.cached ? 'Ready from cache' : 'Snatched! 🎉';
         byId('fileName').textContent = item.name;
+        byId('mediaInfo').textContent = mediaInfo(item);
         byId('downloadFile').href = item.file;
         const media = document.createElement(item.audio ? 'audio' : 'video');
         media.setAttribute('aria-label', 'Preview ' + item.name);
         media.controls = true;
         media.playsInline = true;
         media.preload = 'metadata';
+        media.addEventListener('loadedmetadata', () => {
+            if (preview.contains(media)) byId('mediaInfo').textContent = mediaInfo(item, media);
+        });
         media.addEventListener('error', () => {
             if (!preview.contains(media)) return;
+            media.hidden = true;
             byId('previewError').hidden = false;
             if (!signOut.hidden) refreshSession();
         });
@@ -612,7 +637,7 @@ function init() {
         result.hidden = false;
         renderHistory();
         byId('resultTitle').focus({ preventScroll: true });
-        result.scrollIntoView({ block: 'nearest' });
+        result.scrollIntoView({ block: result.offsetHeight + 40 > innerHeight ? 'start' : 'nearest' });
     }
 
     function setBusy(busy) {

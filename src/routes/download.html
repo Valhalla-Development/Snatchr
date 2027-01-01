@@ -139,28 +139,41 @@
             </section>
 
             <!-- Result -->
-            <section id="result" class="result panel panel-success" aria-labelledby="resultTitle" hidden>
-                <div class="panel-head">
-                    <span class="panel-icon"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg></span>
-                    <h2 id="resultTitle" class="panel-title" tabindex="-1">Snatched! 🎉</h2>
-                    <button class="text-btn dismiss" type="button" id="dismiss" aria-label="Remove this result" title="Remove this result">×</button>
+            <section id="result" aria-labelledby="resultTitle" hidden>
+                <div class="result-head">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9.5"/><path d="m8 12 3 3 5-6"/>
+                    </svg>
+                    <h2 id="resultTitle" tabindex="-1">Snatched!</h2>
+                    <button class="text-btn" type="button" id="dismiss" aria-label="Remove this result" title="Remove this result">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+                    </button>
                 </div>
-                <div class="panel-body">
-                    <p id="fileName" class="file-name"></p>
-                    <div class="action-row">
-                        <a class="btn btn-primary" id="downloadFile" download><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>Download file</a>
-                        <button type="button" class="btn btn-ghost" id="copyLink"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg><span id="copyLabel" role="status">Copy link</span></button>
-                    </div>
-                    <input class="manual-copy" id="manualCopy" aria-label="Copy link manually" readonly hidden>
-                    <div id="preview" class="preview"></div>
-                    <div id="previewError" role="status" hidden>
-                        Preview unavailable. Save the file or fetch it again if the copy expired.
-                        <button type="button" id="restoreLink" class="text-btn">Restore source link</button>
-                    </div>
+                <p id="fileName" dir="auto"></p>
+                <p id="mediaInfo"></p>
+                <div class="action-row">
+                    <a id="downloadFile" download>
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M12 3v12m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4"/>
+                        </svg>
+                        Download file
+                    </a>
+                    <button type="button" class="secondary" id="copyLink">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M6 15H5q-2 0-2-2V5q0-2 2-2h8q2 0 2 2v1"/>
+                        </svg>
+                        <span id="copyLabel" role="status">Copy link</span>
+                    </button>
+                </div>
+                <input class="manual-copy" id="manualCopy" aria-label="Copy link manually" readonly hidden>
+                <div id="preview"></div>
+                <div id="previewError" role="status" hidden>
+                    Preview unavailable. Save the file or fetch it again if the copy expired.
+                    <button type="button" id="restoreLink" class="text-btn">Restore source link</button>
                 </div>
             </section>
 
-            <section id="history" class="history" aria-labelledby="historyTitle" hidden>
+            <section id="history" aria-labelledby="historyTitle" hidden>
                 <div class="history-head">
                     <h2 id="historyTitle">Recent downloads</h2>
                     <button id="clearHistory" class="text-btn" type="button">Clear history</button>
@@ -170,10 +183,24 @@
             <template id="historyItem">
                 <div class="history-item">
                     <button type="button" class="history-meta">
-                        <span class="history-name"></span>
-                        <span class="history-time"></span>
+                        <span class="art">
+                            <svg class="icon audio-icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M9 17.5V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15" rx="3" ry="2.5"/>
+                            </svg>
+                            <svg class="icon video-icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="2" y="5" width="20" height="14" rx="3"/><path d="M10 9v6l5-3Z" fill="currentColor"/>
+                            </svg>
+                        </span>
+                        <span class="history-desc">
+                            <span class="history-name" dir="auto"></span>
+                            <span class="history-time"></span>
+                        </span>
                     </button>
-                    <a class="history-dl" download><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></a>
+                    <a class="history-dl" download>
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M12 3v12m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4"/>
+                        </svg>
+                    </a>
                 </div>
             </template>
             </div>
