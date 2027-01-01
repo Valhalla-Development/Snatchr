@@ -230,3 +230,20 @@ test('media details use preview dimensions and duration without disclosing URL p
         'Video · media.example.org · 1080 × 1920 · 1:00:00');
     assert.equal(mediaInfo({ ...video, audio: true }, { duration: 123.2 }), 'Audio · media.example.org · 2:03');
 });
+
+test('a late poll cannot report an expired session after its queue was cancelled', async () => {
+    let notify;
+    const polling = new Promise(resolve => { notify = resolve; });
+    let deliver;
+    const reply = new Promise(resolve => { deliver = resolve; });
+    const task = startDownload(page, source, async (url, options) => {
+        if (options.method === 'POST') return accepted();
+        if (options.method === 'DELETE') return new Response(null, { status: 204 });
+        notify();
+        return reply;
+    }, immediate);
+    await polling;
+    assert.equal(await task.cancel(), true);
+    deliver(new Response(null, { status: 401 }));
+    await assert.rejects(task.result, { name: 'AbortError' });
+});

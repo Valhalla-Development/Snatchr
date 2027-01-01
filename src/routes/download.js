@@ -17,7 +17,19 @@ export function sessionRequest(page, method = 'GET', token) {
     });
 }
 
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+// A cancelled download needn't wait for the next polling interval.
+function delay(ms, signal) {
+    return new Promise(resolve => {
+        const timer = setTimeout(done, ms);
+        function done() {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', done);
+            resolve();
+        }
+        if (signal.aborted) done();
+        else signal.addEventListener('abort', done);
+    });
+}
 
 // Older servers return the result immediately. Only an accepted job may be
 // polled, and only that GET is safe to retry after a network interruption.
@@ -27,6 +39,10 @@ export function startDownload(page, url, send = fetch, wait = delay, onAccepted 
     let job;
     let cancellation;
 
+    function checkActive() {
+        if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+    }
+
     async function run() {
         const response = await send(localUrl('download', page), {
             ...options,
@@ -34,8 +50,10 @@ export function startDownload(page, url, send = fetch, wait = delay, onAccepted 
             headers: { 'Content-Type': 'application/json', Prefer: 'respond-async' },
             body: JSON.stringify({ url })
         });
+        checkActive();
         if (response.status !== 202) return response;
         const pending = await response.json().catch(() => null);
+        checkActive();
         const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
         if (pending?.status !== 'running' || typeof pending.job_id !== 'string' || !uuid.test(pending.job_id)) {
             throw new Error('The server returned an invalid download job.');
@@ -46,11 +64,12 @@ export function startDownload(page, url, send = fetch, wait = delay, onAccepted 
         let interval = 150;
         let failures = 0;
         while (true) {
-            await wait(interval);
+            await wait(interval, controller.signal);
             interval = 1200;
-            if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+            checkActive();
             try {
                 const poll = await send(job, options);
+                checkActive();
                 if (poll.status >= 500 && ++failures <= 3) continue;
                 if (poll.status !== 202) return poll;
                 const status = await poll.json();
@@ -66,12 +85,16 @@ export function startDownload(page, url, send = fetch, wait = delay, onAccepted 
 
     async function removeJob() {
         // Give cancellation a short chance before revoking the session cookie.
+        const timeout = new AbortController();
+        const timer = setTimeout(() => timeout.abort(), 1500);
         try {
-            const response = await send(job, { ...options, method: 'DELETE', signal: AbortSignal.timeout(1500) });
+            const response = await send(job, { ...options, method: 'DELETE', signal: timeout.signal });
             return response.status === 204;
         } catch {
             // Signing out must still work if the job is already gone or unreachable.
             return false;
+        } finally {
+            clearTimeout(timer);
         }
     }
     function cancel() {
@@ -291,6 +314,7 @@ function init() {
             const response = await fetch(sessionRequest(location.href, 'DELETE'));
             if (!response.ok) throw new Error('Unable to sign out.');
             queue = undefined;
+            activeRequest = cancelling = undefined;
             setBusy(false);
             clearResult();
             setLinks('');
@@ -669,21 +693,22 @@ function init() {
         }
     }
 
-    async function download(url) {
+    async function download(url, current) {
         // Synchronous servers don't expose a job to cancel.
         activeRequest = startDownload(location.href, url, fetch, delay, () => {
-            cancel.hidden = false;
+            if (queue === current) cancel.hidden = false;
         });
         const response = await activeRequest.result.finally(() => {
-            if (!cancelling) cancel.hidden = true;
+            if (queue === current && !cancelling) cancel.hidden = true;
         });
+        if (queue !== current) throw new DOMException('Cancelled', 'AbortError');
         if (response.status === 401) {
-            queue.abort();
+            current.abort();
             updateSession({ required: true, authenticated: false });
             throw new Error('Submit your link again to resume.');
         }
         // Avoid sending the rest of the queue into an overloaded server.
-        if (response.status === 429 || response.status === 503) queue.abort();
+        if (response.status === 429 || response.status === 503) current.abort();
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.success || !data.file_url) {
             const error = data?.error || 'The download failed. Check the link and try again.';
@@ -722,13 +747,13 @@ function init() {
                 markStep(index, 'running', 'Downloading');
                 let item;
                 try {
-                    item = await download(url);
+                    item = await download(url, current);
+                    if (current !== queue) return;
                     markStep(index, 'done', 'Ready');
                 } catch (error) {
-                    if (!cancelling) markStep(index, 'failed', 'Failed');
+                    if (current === queue && !cancelling) markStep(index, 'failed', 'Failed');
                     throw error;
                 }
-                if (current !== queue) return;
                 const duplicate = history.findIndex(previous => previous.file === item.file);
                 if (duplicate >= 0) history.splice(duplicate, 1);
                 history.unshift(item);
