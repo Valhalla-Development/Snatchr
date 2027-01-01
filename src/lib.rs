@@ -14,7 +14,7 @@ use routes::download::download_handler;
 use routes::files::serve_file;
 use routes::health::health_check;
 use routes::page::download_page;
-use routes::session;
+use routes::{jobs, session};
 
 mod handlers;
 mod utils;
@@ -30,12 +30,14 @@ struct AppState {
     config: Arc<Config>,
     downloads: Arc<Semaphore>,
     sessions: Arc<session::Sessions>,
+    jobs: Arc<jobs::Jobs>,
 }
 
 impl AppState {
     fn new(config: Config) -> Self {
         Self {
             sessions: Arc::default(),
+            jobs: Arc::default(),
             downloads: Arc::new(Semaphore::new(config.max_concurrent_downloads)),
             config: Arc::new(config),
         }
@@ -48,6 +50,7 @@ fn router(state: AppState) -> Router {
             "/download",
             post(download_handler).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
+        .route("/jobs/{job_id}", get(jobs::status).delete(jobs::cancel))
         .route("/files/{video_id}/{filename}", get(serve_file))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -108,6 +111,7 @@ async fn serve(mut config: Config) -> std::io::Result<()> {
     // SIGTERM is Docker's default stop signal. Stop accepting work immediately,
     // then let in-flight downloads and file responses drain for a bounded time.
     let shutdown = CancellationToken::new();
+    let jobs = state.jobs.clone();
     let server = axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown.clone().cancelled_owned())
         .into_future();
@@ -119,13 +123,18 @@ async fn serve(mut config: Config) -> std::io::Result<()> {
             shutdown.cancel();
             cleanup.abort();
             if let Some(task) = &updater { task.abort(); }
-            tokio::time::timeout(std::time::Duration::from_secs(35), server).await.ok()
+            tokio::time::timeout(std::time::Duration::from_secs(35), async {
+                let result = server.await;
+                jobs.drain().await;
+                result
+            }).await.ok()
         }
     };
     cleanup.abort();
     if let Some(task) = updater {
         task.abort();
     }
+    jobs.abort_all();
     match result {
         Some(Ok(())) => tracing::info!("Server stopped"),
         Some(Err(error)) => return Err(error),

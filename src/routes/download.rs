@@ -3,13 +3,14 @@
 use axum::{
     Extension, Json,
     extract::{State, rejection::JsonRejection},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde_json::json;
 use std::path::Path;
 use tokio::time::{Duration, timeout};
-use tracing::{error, info};
+use tracing::error;
 use urlencoding::encode;
 use uuid::Uuid;
 
@@ -25,12 +26,13 @@ pub struct DownloadRequest {
     url: String,
 }
 
-#[derive(Serialize)]
-struct Failure {
-    success: bool,
-    job_id: String,
-    code: &'static str,
-    error: &'static str,
+fn failure(job: Uuid, status: StatusCode, code: &str, message: &str) -> super::jobs::Outcome {
+    (
+        status,
+        Json(json!({
+            "success": false, "job_id": job.to_string(), "code": code, "error": message
+        })),
+    )
 }
 
 /// Only build links for direct children of a cache entry. Avoid reflecting
@@ -59,21 +61,10 @@ fn file_url(config: &Config, file: &Path) -> Option<String> {
 pub async fn download_handler(
     State(state): State<AppState>,
     Extension(job): Extension<Uuid>,
+    headers: HeaderMap,
     body: Result<Json<DownloadRequest>, JsonRejection>,
 ) -> Response {
-    let job_id = job.to_string();
-    let failure = |status: StatusCode, code, error| {
-        (
-            status,
-            Json(Failure {
-                success: false,
-                job_id: job_id.clone(),
-                code,
-                error,
-            }),
-        )
-            .into_response()
-    };
+    let reject = |status, code, message| failure(job, status, code, message).into_response();
     let Json(payload) = match body {
         Ok(value) => value,
         Err(rejection) => {
@@ -83,12 +74,12 @@ pub async fn download_handler(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE => "Use Content-Type application/json",
                 _ => "Send a JSON object with a string url field",
             };
-            return failure(status, "invalid_request", message);
+            return reject(status, "invalid_request", message);
         }
     };
     let config = state.config;
     let Some(url) = media_url(payload.url.trim(), config.allow_private_networks) else {
-        return failure(
+        return reject(
             StatusCode::OK,
             "invalid_url",
             "Unsupported or invalid video URL",
@@ -96,8 +87,8 @@ pub async fn download_handler(
     };
 
     // Keep a bounded number of active requests, with no unbounded waiting queue.
-    let Ok(_permit) = state.downloads.try_acquire_owned() else {
-        let mut response = failure(
+    let Ok(permit) = state.downloads.try_acquire_owned() else {
+        let mut response = reject(
             StatusCode::TOO_MANY_REQUESTS,
             "busy",
             "Server busy. Please retry shortly.",
@@ -107,9 +98,29 @@ pub async fn download_handler(
             .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
         return response;
     };
+    let task = async move {
+        let _permit = permit;
+        run(&config, url.into(), job).await
+    };
+    if headers
+        .get_all("prefer")
+        .iter()
+        .filter_map(|h| h.to_str().ok())
+        .flat_map(|h| h.split(','))
+        .any(|p| p.trim().eq_ignore_ascii_case("respond-async"))
+    {
+        state.jobs.start(job, task)
+    } else {
+        task.await.into_response()
+    }
+}
+
+async fn run(config: &Config, url: String, job: Uuid) -> super::jobs::Outcome {
+    let job_id = job.to_string();
+    let failure = |status, code, message| failure(job, status, code, message);
     let result = timeout(
         Duration::from_secs(config.timeout_seconds),
-        download_video(&config, url.into(), job_id.clone()),
+        download_video(config, url, job_id.clone()),
     )
     .await;
 
@@ -117,7 +128,6 @@ pub async fn download_handler(
         Ok(Ok(value)) => value,
         Ok(Err(_)) => {
             // Extractor errors may contain signed media URLs or local paths.
-            error!(%job, "Download failed");
             return failure(
                 StatusCode::OK,
                 "download_failed",
@@ -129,7 +139,7 @@ pub async fn download_handler(
             return failure(StatusCode::OK, "timeout", "Download timeout");
         }
     };
-    let Some(file_url) = file_url(&config, &file) else {
+    let Some(file_url) = file_url(config, &file) else {
         error!(%job, "Downloader returned an invalid output path");
         return failure(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -137,11 +147,12 @@ pub async fn download_handler(
             "File unavailable",
         );
     };
-    info!(%job, cached, "Download complete");
-    Json(serde_json::json!({
-        "success": true, "file_url": file_url, "job_id": job_id, "cached": cached
-    }))
-    .into_response()
+    (
+        StatusCode::OK,
+        Json(json!({
+            "success": true, "file_url": file_url, "job_id": job_id, "cached": cached
+        })),
+    )
 }
 
 #[cfg(test)]
