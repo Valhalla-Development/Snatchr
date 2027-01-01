@@ -10,6 +10,7 @@
 
 use dotenvy::dotenv;
 use std::env;
+use std::io;
 use strum_macros::{EnumIter, EnumString};
 use url::Url;
 
@@ -31,7 +32,7 @@ pub enum VideoQualityEnv {
 }
 
 #[derive(Debug, EnumString, EnumIter)]
-#[strum(serialize_all = "lowercase")]
+#[strum(serialize_all = "lowercase", ascii_case_insensitive)]
 pub enum VideoCodecPreferenceEnv {
     VP9,
     AVC1,
@@ -50,7 +51,7 @@ pub enum AudioQualityEnv {
 }
 
 #[derive(Debug, EnumString, EnumIter)]
-#[strum(serialize_all = "lowercase")]
+#[strum(serialize_all = "lowercase", ascii_case_insensitive)]
 pub enum AudioCodecPreferenceEnv {
     Opus,
     Aac,
@@ -168,57 +169,43 @@ impl Default for Config {
 }
 
 impl Config {
-    /*
-     * Load configuration from environment variables.
-     * Falls back to default values when environment variables are missing or invalid.
-     */
-    pub fn from_env() -> Self {
+    /// Load once at startup. Invalid limits must not silently shorten a
+    /// retention period or turn a disabled feature back on.
+    pub fn from_env() -> io::Result<Self> {
         if let Err(error) = dotenv()
             && !error.not_found()
         {
-            panic!("Could not load .env. Check its permissions and syntax");
+            return Err(invalid(
+                "Could not load .env. Check its permissions and syntax",
+            ));
         }
         let default = Self::default();
-
-        Self {
-            token_hash: match env::var("SNATCHR_API_TOKEN") {
-                Ok(value) if !value.is_empty() => {
-                    use sha2::{Digest, Sha256};
-                    assert!(
-                        (16..=1024).contains(&value.len())
-                            && value.bytes().all(|b| b.is_ascii_graphic()),
-                        "SNATCHR_API_TOKEN must contain 16 to 1024 visible ASCII characters without spaces"
-                    );
-                    Some(Sha256::digest(value.as_bytes()).into())
-                }
-                Err(env::VarError::NotUnicode(_)) => panic!("Invalid SNATCHR_API_TOKEN"),
-                _ => None,
-            },
-            port: parse_env("PORT", default.port),
-            host: parse_env("HOST", default.host),
-            external_url: parse_env("EXTERNAL_URL", default.external_url),
-            use_https: parse_env("USE_HTTPS", default.use_https),
-            download_dir: parse_env("DOWNLOAD_DIR", default.download_dir),
-            cleanup_after_minutes: parse_env(
-                "CLEANUP_AFTER_MINUTES",
-                default.cleanup_after_minutes,
-            ),
-            video_quality: parse_env_enum("VIDEO_QUALITY", VideoQualityEnv::Best).into(),
-            video_codec: parse_env_codec_enum("VIDEO_CODEC", VideoCodecPreferenceEnv::VP9).into(),
-            audio_quality: parse_env_enum("AUDIO_QUALITY", AudioQualityEnv::Best).into(),
-            audio_codec: parse_env_codec_enum("AUDIO_CODEC", AudioCodecPreferenceEnv::Opus).into(),
-            max_concurrent_downloads: parse_env(
+        let config = Self {
+            token_hash: token_hash(&setting("SNATCHR_API_TOKEN", String::new())?)?,
+            port: setting("PORT", default.port)?,
+            host: setting("HOST", default.host)?,
+            external_url: setting("EXTERNAL_URL", default.external_url)?
+                .trim()
+                .trim_end_matches('/')
+                .to_owned(),
+            use_https: flag("USE_HTTPS", default.use_https)?,
+            download_dir: setting("DOWNLOAD_DIR", default.download_dir)?,
+            cleanup_after_minutes: setting("CLEANUP_AFTER_MINUTES", default.cleanup_after_minutes)?,
+            video_quality: preference("VIDEO_QUALITY", VideoQualityEnv::Best).into(),
+            video_codec: preference("VIDEO_CODEC", VideoCodecPreferenceEnv::VP9).into(),
+            audio_quality: preference("AUDIO_QUALITY", AudioQualityEnv::Best).into(),
+            audio_codec: preference("AUDIO_CODEC", AudioCodecPreferenceEnv::Opus).into(),
+            max_concurrent_downloads: setting(
                 "MAX_CONCURRENT_DOWNLOADS",
                 default.max_concurrent_downloads,
-            ),
-            timeout_seconds: parse_env("TIMEOUT_SECONDS", default.timeout_seconds),
-            enable_web_ui: parse_env("ENABLE_WEB_UI", default.enable_web_ui),
-            allow_private_networks: parse_env(
-                "ALLOW_PRIVATE_NETWORKS",
-                default.allow_private_networks,
-            ),
-            ytdlp_auto_update: parse_env("YTDLP_AUTO_UPDATE", default.ytdlp_auto_update),
-        }
+            )?,
+            timeout_seconds: setting("TIMEOUT_SECONDS", default.timeout_seconds)?,
+            enable_web_ui: flag("ENABLE_WEB_UI", default.enable_web_ui)?,
+            allow_private_networks: flag("ALLOW_PRIVATE_NETWORKS", default.allow_private_networks)?,
+            ytdlp_auto_update: flag("YTDLP_AUTO_UPDATE", default.ytdlp_auto_update)?,
+        };
+        config.validate().map_err(invalid)?;
+        Ok(config)
     }
 
     /*
@@ -234,7 +221,14 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.host.trim().is_empty() || self.host.chars().any(char::is_whitespace) {
+        if self.host.trim().is_empty()
+            || self.host.chars().any(char::is_whitespace)
+            || self
+                .address()
+                .parse::<axum::http::uri::Authority>()
+                .is_err()
+            || self.host.contains('@')
+        {
             return Err("HOST must be a host name or IP address");
         }
         if self.download_dir.trim().is_empty() {
@@ -257,7 +251,15 @@ impl Config {
                     && url.password().is_none()
                     && url.query().is_none()
                     && url.fragment().is_none()
-                    && !self.external_url.chars().any(char::is_control)
+                    && self
+                        .external_url
+                        .split_once("://")
+                        .is_some_and(|(_, host)| !host.starts_with('/'))
+                    && !self.external_url.contains('\\')
+                    && !self
+                        .external_url
+                        .chars()
+                        .any(|c| c.is_control() || c.is_whitespace())
             })
         {
             return Err(
@@ -268,46 +270,51 @@ impl Config {
     }
 }
 
-/*
- * Generic helper to parse an environment variable of type T.
- * Returns default value if the variable is missing or parsing fails.
- */
-fn parse_env<T>(key: &str, default: T) -> T
-where
-    T: std::str::FromStr + Clone,
-{
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.to_owned())
+}
+
+fn setting<T: std::str::FromStr>(key: &str, default: T) -> io::Result<T> {
+    let bad_value = || invalid(&format!("Invalid value for {key}"));
+    match env::var(key) {
+        Ok(value) => value.parse().map_err(|_| bad_value()),
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(env::VarError::NotUnicode(_)) => Err(bad_value()),
+    }
+}
+
+fn flag(key: &str, default: bool) -> io::Result<bool> {
+    match setting(key, String::new())?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "" => Ok(default),
+        "true" | "1" | "yes" | "on" => Ok(true),
+        "false" | "0" | "no" | "off" => Ok(false),
+        _ => Err(invalid(&format!("{key} must be true or false"))),
+    }
+}
+
+// Keep the previous fallback for unknown codec and quality preferences.
+fn preference<T: std::str::FromStr>(key: &str, default: T) -> T {
     env::var(key)
         .ok()
-        .and_then(|v| v.parse().ok())
+        .and_then(|s| s.trim().parse().ok())
         .unwrap_or(default)
 }
 
-/*
- * Helper to parse environment variables into enums (which implement FromStr).
- * Returns default enum value if parsing fails.
- */
-fn parse_env_enum<T>(key: &str, default: T) -> T
-where
-    T: std::str::FromStr,
-{
-    env::var(key)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
-}
-
-/*
- * Helper to parse environment variables into codec enums (lowercase).
- * Returns default enum value if parsing fails.
- */
-fn parse_env_codec_enum<T>(key: &str, default: T) -> T
-where
-    T: std::str::FromStr,
-{
-    env::var(key)
-        .ok()
-        .and_then(|v| v.to_lowercase().parse().ok())
-        .unwrap_or(default)
+fn token_hash(value: &str) -> io::Result<Option<[u8; 32]>> {
+    use sha2::{Digest, Sha256};
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if !(16..=1024).contains(&value.len()) || !value.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(invalid(
+            "SNATCHR_API_TOKEN must contain 16 to 1024 visible ASCII characters without spaces",
+        ));
+    }
+    Ok(Some(Sha256::digest(value.as_bytes()).into()))
 }
 
 #[cfg(test)]
@@ -375,12 +382,20 @@ mod tests {
     }
 
     #[test]
-    fn codec_enums_use_lowercase_names() {
-        let video_codec = parse_env_codec_enum(
+    fn codec_enums_support_the_documented_mixed_case_examples() {
+        assert!(matches!(
+            VideoCodecPreferenceEnv::from_str("AVC1"),
+            Ok(VideoCodecPreferenceEnv::AVC1)
+        ));
+        assert!(matches!(
+            AudioCodecPreferenceEnv::from_str("Opus"),
+            Ok(AudioCodecPreferenceEnv::Opus)
+        ));
+        let video_codec = preference(
             "SNATCHR_TEST_MISSING_VIDEO_CODEC",
             VideoCodecPreferenceEnv::AV1,
         );
-        let audio_codec = parse_env_codec_enum(
+        let audio_codec = preference(
             "SNATCHR_TEST_MISSING_AUDIO_CODEC",
             AudioCodecPreferenceEnv::Aac,
         );
@@ -398,9 +413,22 @@ mod tests {
     }
 
     #[test]
-    fn invalid_or_missing_values_fall_back_to_defaults() {
-        let port = parse_env("SNATCHR_TEST_MISSING_PORT", 4242_u16);
-        let quality = parse_env_enum("SNATCHR_TEST_MISSING_QUALITY", VideoQualityEnv::Worst);
+    fn only_an_absent_or_empty_token_disables_authentication() {
+        assert!(token_hash("").unwrap().is_none());
+        for value in [" ", "short", "not a valid credential", &"x".repeat(1025)] {
+            assert!(token_hash(value).is_err());
+        }
+        assert!(
+            token_hash(&uuid::Uuid::new_v4().to_string())
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn missing_values_fall_back_to_defaults() {
+        let port = setting("SNATCHR_TEST_MISSING_PORT", 4242_u16).unwrap();
+        let quality = preference("SNATCHR_TEST_MISSING_QUALITY", VideoQualityEnv::Worst);
 
         assert_eq!(port, 4242);
         assert!(matches!(quality, VideoQualityEnv::Worst));

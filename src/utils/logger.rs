@@ -266,16 +266,34 @@ pub fn print_banner(config: &Config) {
             paint(AMBER, "public")
         },
     );
+    let cleanup = match config.cleanup_after_minutes {
+        0 => "cleanup disabled".to_owned(),
+        minutes => format!("kept for {minutes} min"),
+    };
     row(
         "Downloads",
         format!(
             "{} {}",
             config.download_dir,
-            paint(
-                GRAY,
-                &format!("· kept for {} min", config.cleanup_after_minutes)
-            ),
+            paint(GRAY, &format!("· {cleanup}"))
         ),
+    );
+    row(
+        "Sources",
+        if config.allow_private_networks {
+            paint(AMBER, "private addresses allowed")
+        } else {
+            "public addresses".into()
+        },
+    );
+    row(
+        "Updates",
+        if config.ytdlp_auto_update {
+            "yt-dlp daily"
+        } else {
+            "manual"
+        }
+        .into(),
     );
     row(
         "Limits",

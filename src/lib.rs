@@ -65,19 +65,36 @@ fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Start the Axum server and its maintenance tasks.
+/// Compatibility entry point for existing callers using an async runtime.
 pub async fn run_server() {
-    let config = Config::from_env();
-    if let Err(message) = config.validate() {
-        panic!("Invalid configuration: {message}");
-    }
-
-    let listener = TcpListener::bind(config.address())
+    prepare_server()
+        .expect("Invalid configuration")
         .await
-        .expect("Could not bind the configured HOST and PORT");
+        .expect("HTTP server failed");
+}
+
+/// Parse the environment before creating worker threads or launching tools.
+pub fn prepare_server() -> std::io::Result<impl Future<Output = std::io::Result<()>>> {
+    Ok(serve(Config::from_env()?))
+}
+
+async fn serve(mut config: Config) -> std::io::Result<()> {
+    let listener = TcpListener::bind(config.address()).await.map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!("Could not bind HOST and PORT: {error}"),
+        )
+    })?;
+    // Resolve an ephemeral port before creating public links or the banner.
+    config.port = listener.local_addr()?.port();
     tokio::fs::create_dir_all(&config.download_dir)
         .await
-        .expect("Could not create DOWNLOAD_DIR");
+        .map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("Could not create DOWNLOAD_DIR: {error}"),
+            )
+        })?;
 
     // Print the styled startup banner only after the server is ready.
     logger::print_banner(&config);
@@ -111,9 +128,10 @@ pub async fn run_server() {
     }
     match result {
         Some(Ok(())) => tracing::info!("Server stopped"),
-        Some(Err(error)) => panic!("HTTP server failed: {error}"),
+        Some(Err(error)) => return Err(error),
         None => tracing::warn!("Shutdown grace period elapsed"),
     }
+    Ok(())
 }
 
 async fn shutdown_signal() {
