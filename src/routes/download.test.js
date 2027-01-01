@@ -4,7 +4,7 @@ import { isValidVideoUrl, mediaLinks, parseQueue, runQueue, sessionRequest } fro
 
 test('accepts HTTP media links without credentials', () => {
     assert.equal(isValidVideoUrl('https://example.org/watch?v=test'), true);
-    for (const value of ['bad', 'https://', 'https://a b', 'https://a\\b', 'http://user@example.org', 'file:///media']) {
+    for (const value of ['bad', 'https://', 'http:///a', 'https://a:0', 'https://a/\x00', 'https://a b', 'https://a\\b', 'http://user@example.org', 'file:///media']) {
         assert.equal(isValidVideoUrl(value), false);
     }
 });

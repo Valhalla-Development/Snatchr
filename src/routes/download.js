@@ -18,10 +18,10 @@ export function sessionRequest(page, method = 'GET', token) {
 }
 
 export function isValidVideoUrl(url) {
-    if (!/^https?:\/\//i.test(url) || /[\s\\]/.test(url)) return false;
+    if (!/^https?:\/\/[^/]/i.test(url) || /[\s\\\x00-\x1f\x7f]/.test(url)) return false;
     try {
         const u = new URL(url);
-        return Boolean(u.hostname) && !u.username && !u.password;
+        return Boolean(u.hostname) && !u.username && !u.password && u.port !== '0';
     } catch {
         return false;
     }
@@ -200,7 +200,7 @@ function init() {
     // Check on return to the tab instead of polling a hidden page.
     let checking = false;
     async function checkHealth() {
-        if (checking || document.hidden) return;
+        if (checking || (document.hidden && byId('statusPill').dataset.state !== 'checking')) return;
         checking = true;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 5000);
@@ -295,6 +295,7 @@ function init() {
     }
 
     input.addEventListener('input', () => {
+        input.closest('.input-wrap').classList.remove('shake');
         updateInput();
         showNotice('');
     });
@@ -323,7 +324,7 @@ function init() {
     paste.addEventListener('click', async () => {
         try {
             const text = await navigator.clipboard.readText();
-            if (submit.disabled) return;
+            if (submit.disabled || workspace.hidden) return;
             setLinks(text.trim());
             showNotice('');
         } catch {
@@ -391,7 +392,14 @@ function init() {
 
     byId('clearHistory').addEventListener('click', () => {
         history.length = 0;
-        if (selected) history.push(selected);
+        renderHistory();
+        input.focus();
+    });
+
+    byId('dismiss').addEventListener('click', () => {
+        const index = history.indexOf(selected);
+        if (index >= 0) history.splice(index, 1);
+        clearResult();
         renderHistory();
         input.focus();
     });
@@ -474,9 +482,13 @@ function init() {
             updateSession({ required: true, authenticated: false });
             throw new Error('Submit your link again to resume.');
         }
+        // Avoid sending the rest of the queue into an overloaded server.
+        if (response.status === 429 || response.status === 503) queue.abort();
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.success || !data.file_url) {
-            throw new Error(data?.error || 'The download failed. Check the link and try again.');
+            const error = data?.error || 'The download failed. Check the link and try again.';
+            const job = data?.job_id && ['download_failed', 'timeout'].includes(data.code);
+            throw new Error(job ? error + ' Job ID ' + data.job_id : error);
         }
         const links = mediaLinks(data.file_url, location.href);
         return { ...links, cached: data.cached, source: url, time: new Date().toLocaleTimeString() };

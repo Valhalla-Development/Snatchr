@@ -30,10 +30,10 @@
             overflow-x: hidden;
         }
         ::selection { background: rgba(139, 92, 246, 0.45); color: white; }
-        ::-webkit-scrollbar { width: 10px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 99px; }
-        ::-webkit-scrollbar-thumb:hover { background: rgba(139, 92, 246, 0.55); }
+        html::-webkit-scrollbar { width: 10px; }
+        html::-webkit-scrollbar-track { background: transparent; }
+        html::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 99px; }
+        html::-webkit-scrollbar-thumb:hover { background: rgba(139, 92, 246, 0.55); }
         [hidden] { display: none !important; }
         :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
@@ -87,6 +87,7 @@
             justify-content: flex-start;
             padding-top: 18px;
         }
+        .shell.is-busy .platforms { display: none; }
         @keyframes fadeDown { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
         .brand { display: flex; align-items: center; gap: 12px; }
         .brand-mark {
@@ -469,6 +470,7 @@
         }
         .panel-success { background: rgba(52, 211, 153, 0.07); border-color: rgba(52, 211, 153, 0.3); }
         .panel-head { display: flex; align-items: center; gap: 13px; margin-bottom: 12px; }
+        .panel-head .dismiss { margin-left: auto; font-size: 22px; line-height: 1; }
         .panel-icon {
             flex: none; width: 40px; height: 40px; display: grid; place-items: center;
             border-radius: 12px;
@@ -603,7 +605,7 @@
                     <svg class="input-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244"/>
                     </svg>
-                    <textarea rows="1" wrap="off" id="videoUrl" spellcheck="false" autocapitalize="off" placeholder="https://youtube.com/watch?v=…" aria-describedby="queueHint" required autofocus></textarea>
+                    <textarea rows="1" wrap="off" id="videoUrl" spellcheck="false" autocapitalize="off" placeholder="https://youtu.be/…" aria-describedby="queueHint" required autofocus></textarea>
                     <button type="button" id="pasteBtn" class="paste-btn" title="Paste from clipboard" aria-label="Paste from clipboard">
                         <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
@@ -668,6 +670,7 @@
                 <div class="panel-head">
                     <span class="panel-icon"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg></span>
                     <h2 id="resultTitle" class="panel-title" tabindex="-1">Snatched! 🎉</h2>
+                    <button class="text-btn dismiss" type="button" id="dismiss" aria-label="Remove this result" title="Remove this result">×</button>
                 </div>
                 <div class="panel-body">
                     <p id="fileName" class="file-name"></p>
