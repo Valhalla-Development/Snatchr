@@ -68,6 +68,7 @@ button:enabled:active { transform: scale(.97); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #eabc6e; }
 [data-state=online] .status-dot { background: var(--good); box-shadow: 0 0 0 4px #66efba10, 0 0 12px #66efba44; }
 [data-state=offline] .status-dot { background: var(--bad); }
+#signOut .icon { display: none; }
 #signInForm h2 { display: flex; gap: 10px; align-items: center; }
 h2 { font-size: 1.375rem; letter-spacing: -.02em; }
 .session-note { margin-top: 6px; color: var(--muted); }
@@ -183,7 +184,7 @@ dialog {
     max-height: 88dvh;
     background: #1c192d;
     color: var(--ink);
-    padding: var(--pad);
+    padding: 0 var(--pad) var(--pad);
     border: 1px solid #524767;
     border-radius: var(--radius);
     box-shadow: 0 30px 90px #0009;
@@ -191,7 +192,8 @@ dialog {
 }
 dialog::backdrop { background: #060410c9; backdrop-filter: blur(6px); }
 .guide-head, dialog dl > div { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
-dialog h3 { font-size: 1rem; margin: 22px 0 6px; }
+.guide-head { position: sticky; top: 0; padding: var(--pad) 0 4px; background: inherit; }
+dialog h3 { font-size: 1rem; margin: 16px 0 6px; }
 dialog p, dialog dl { color: var(--muted); font-size: .92rem; }
 dialog dl > div { padding-block: 7px; }
 dialog dd { flex: none; }
@@ -565,12 +567,21 @@ kbd {
     .is-busy .mascot { width: 33%; margin-bottom: -2.9%; }
 }
 @media (max-width: 390px) {
-    .account:has(#signOut:not([hidden])) #statusText { position: absolute; clip-path: inset(50%); }
+    .account { gap: 7px; }
+    #signOut { width: 38px; }
+    #signOut .icon { display: block; width: 20px; height: 20px; }
+    #signOut span { display: none; }
     #statusPill { gap: 4px; }
     #clearLinks { width: 34px; }
     .input-wrap { padding-inline: 10px 7px; }
     .field-header label { font-size: .9375rem; }
     #videoUrl { margin-right: 4px; }
+}
+@media (max-width: 345px) {
+    .topbar { gap: 6px; }
+    .brand { font-size: 19px; }
+    .account { gap: 4px; }
+    #statusPill { font-size: .75rem; margin-right: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }

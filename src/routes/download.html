@@ -26,7 +26,12 @@
                     </svg>
                     <span>Quick guide</span>
                 </button>
-                <button type="button" id="signOut" class="text-btn" hidden>Sign out</button>
+                <button type="button" id="signOut" class="text-btn" title="Sign out" aria-label="Sign out" hidden>
+                    <span>Sign out</span>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M10 4H5q-2 0-2 2v12q0 2 2 2h5M10 12h11m-4-4 4 4-4 4"/>
+                    </svg>
+                </button>
             </div>
         </header>
 
@@ -275,9 +280,9 @@
             </button>
         </div>
         <h3>Queue a batch</h3>
-        <p>Paste up to 10 links, one per line. Use Add link to append from the clipboard. Snatchr skips duplicates. Cancelling a job stops the queue and keeps unfinished links for retry.</p>
+        <p>Paste up to 10 links, one per line. Paste again to add more. Snatchr skips duplicates and keeps unfinished links for retry.</p>
         <h3>Keep your files</h3>
-        <p>Choose Download file to keep a copy. Reloading clears this tab’s history. Server files can expire. Protected links require sign-in.</p>
+        <p>Download a copy before it expires. Reloading clears your history. Protected links require sign-in.</p>
         <h3>Keyboard shortcuts</h3>
         <dl>
             <div><dt>Focus the input</dt><dd><kbd>/</kbd></dd></div>
