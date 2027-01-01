@@ -1,0 +1,60 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node --test src/routes/download.test.js
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Compose defaults and port overrides
+        run: |
+          docker compose config --quiet
+          PORT=3912 SNATCHR_BIND_ADDRESS=127.0.0.1 docker compose config --format json |
+            jq -e '.services.snatchr | .environment.PORT == "3912" and
+              .ports[0].target == 3912 and .ports[0].published == "3912" and
+              .ports[0].host_ip == "127.0.0.1"'
+      - run: docker build --tag snatchr:check .
+      - name: Check the production binary and health probe without network access
+        run: |
+          docker run --detach --rm --name snatchr-check --network none \
+            --user 10001:10001 --security-opt no-new-privileges:true \
+            --env PORT=3912 --env YTDLP_AUTO_UPDATE=false \
+            --health-interval 1s --health-start-period 0s snatchr:check
+          trap 'docker stop snatchr-check >/dev/null' EXIT
+          for attempt in {1..15}; do
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' snatchr-check)" = healthy ]; then
+              docker exec snatchr-check sh -ec 'test -w libs && test -w downloads'
+              docker exec snatchr-check curl -fsS http://127.0.0.1:3912/health |
+                jq -e '.status == "healthy" and .service == "snatchr"'
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs snatchr-check
+          exit 1
