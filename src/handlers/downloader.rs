@@ -1,31 +1,44 @@
 use crate::config::Config;
 use crate::utils::video_id::CacheKey;
-use crate::utils::{is_incomplete_media_file, is_media_file};
+use crate::utils::{
+    BINARY_LOCK, cache_lock, check_destination, is_media_file, is_public_media, is_safe_id,
+    safe_component, touch_access,
+};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 use tokio::process::Command;
 use tokio::sync::Mutex;
+use tracing::{debug, error, info};
 use uuid::Uuid;
 use yt_dlp::Downloader;
 use yt_dlp::client::deps::{Libraries, LibraryInstaller};
 use yt_dlp::client::streams::selection::VideoSelection;
-extern crate sanitize_filename;
-use std::cell::RefCell;
-use std::time::{Duration, Instant};
-use tracing::{debug, error, info};
+use yt_dlp::model::{
+    Video,
+    format::{Format, Protocol},
+};
 
 type DownloadError = Box<dyn std::error::Error + Send + Sync>;
 const MIN_VALID_MEDIA_SIZE_BYTES: u64 = 1024;
 // Browser-like UA so sites that challenge bare yt-dlp (e.g. TikTok) still work.
-// Forwarded to extractors by our local yt-dlp fork.
+// Use the same identity for extraction and the fork’s direct HTTP downloads.
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
      AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
-/// Only directories created for this installation may be discarded on failure.
-/// Existing binaries, configuration and other files under libs/ are never removed.
-struct InstallDir(PathBuf);
+/// A job owns only its own randomly named staging directory. Failed or
+/// cancelled work must never remove existing tools or another job's files.
+struct StageDir(PathBuf);
 
-impl Drop for InstallDir {
+impl StageDir {
+    async fn new(parent: &Path, prefix: &str) -> std::io::Result<Self> {
+        let path = parent.join(format!(".{prefix}-{}", Uuid::new_v4()));
+        tokio::fs::create_dir(&path).await?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for StageDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
@@ -40,13 +53,7 @@ async fn publish_binary(
     // downloaded executable actually runs on this host before publishing it.
     let status = tokio::time::timeout(
         Duration::from_secs(30),
-        Command::new(staged)
-            .arg(version_arg)
-            .kill_on_drop(true)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
+        media_command(staged).arg(version_arg).status(),
     )
     .await??;
     if !status.success() {
@@ -71,9 +78,7 @@ async fn ensure_binaries_in(dir: &Path) -> Result<Libraries, DownloadError> {
     let need_ffmpeg = !tokio::fs::try_exists(&libraries.ffmpeg).await?;
     if need_youtube || need_ffmpeg {
         tokio::fs::create_dir_all(dir).await?;
-        let stage = dir.join(format!(".install-{}", Uuid::new_v4()));
-        tokio::fs::create_dir(&stage).await?;
-        let stage = InstallDir(stage);
+        let stage = StageDir::new(dir, "install").await?;
         let installer = LibraryInstaller::new(stage.0.clone());
         if need_youtube {
             info!("Installing yt-dlp");
@@ -93,323 +98,381 @@ pub(crate) async fn ensure_binaries() -> Result<Libraries, DownloadError> {
     ensure_binaries_in(Path::new("libs")).await
 }
 
-/*
- * Initializes the multi-platform yt-dlp downloader.
- * Reuses existing yt-dlp and ffmpeg binaries, installing only missing binaries.
- * Returns a configured fetcher ready to download videos.
- */
-pub fn init_yt_dlp() -> Result<Downloader, DownloadError> {
-    let app_config = Config::from_env();
-    let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(async {
-        Ok(
-            Downloader::builder(ensure_binaries().await?, &app_config.download_dir)
-                .with_args(vec!["--no-playlist".to_string()])
-                .with_timeout(Duration::from_secs(app_config.timeout_seconds))
-                .with_max_concurrent_downloads(app_config.max_concurrent_downloads)
-                .with_user_agent(BROWSER_USER_AGENT)
-                .build()
-                .await?,
-        )
-    })
-}
-
-/// True when a file is a finished cache entry (not an in-progress temp download).
-fn is_final_cached_media(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    // In-progress downloads use hidden names like ".Title.abcd1234.tmp.mp4"
-    is_media_file(path) && !name.starts_with('.')
-}
-
-/// Looks for reusable video or audio under downloads/{video_id}/.
-/// Removes tiny/poisoned final files so the next download can replace them.
-fn find_cached_media(download_dir: &Path, video_id: &str) -> Option<PathBuf> {
-    let cache_dir = download_dir.join(video_id);
-    if !cache_dir.is_dir() {
-        return None;
+/// Read under the same per-ID lock as cleanup. Reject symlinks at both
+/// levels and ignore tiny error payloads without modifying existing files.
+async fn find_cached_media(root: &Path, id: &str) -> Result<Option<PathBuf>, DownloadError> {
+    if !is_safe_id(id) {
+        return Err("Invalid cache ID".into());
     }
-
-    let entries = std::fs::read_dir(&cache_dir).ok()?;
-    for entry in entries.flatten() {
+    let dir = root.join(id);
+    match tokio::fs::symlink_metadata(&dir).await {
+        Ok(meta) if meta.is_dir() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+        _ => return Err("Invalid cache directory".into()),
+    }
+    let mut entries = tokio::fs::read_dir(&dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
         let path = entry.path();
-        if !path.is_file() || !is_final_cached_media(&path) {
-            continue;
-        }
-
-        match std::fs::metadata(&path) {
-            Ok(metadata) if metadata.len() >= MIN_VALID_MEDIA_SIZE_BYTES => {
-                return Some(path);
-            }
-            Ok(_) => {
-                // Tiny files are usually error/anti-bot payloads — drop them.
-                let _ = std::fs::remove_file(&path);
-            }
-            Err(_) => {}
+        if is_public_media(&path)
+            && let Ok(meta) = tokio::fs::symlink_metadata(&path).await
+            && meta.is_file()
+            && meta.len() >= MIN_VALID_MEDIA_SIZE_BYTES
+        {
+            touch_access(&dir).await;
+            return Ok(Some(path));
         }
     }
-    None
+    Ok(None)
 }
 
-/// Existing platform IDs remain readable while all new writes are scoped.
-fn lookup(download_dir: &Path, key: &CacheKey) -> Option<PathBuf> {
-    find_cached_media(download_dir, &key.id)
-        .or_else(|| find_cached_media(download_dir, key.legacy.as_deref()?))
+/// Reserve the cache directory before doing network work. Waiters reuse a
+/// previous job's result. Never hold two stripes when changing IDs.
+async fn reserve(
+    root: &Path,
+    key: &CacheKey,
+) -> Result<(tokio::sync::MutexGuard<'static, ()>, Option<PathBuf>), DownloadError> {
+    if let Some(id) = &key.legacy
+        && is_safe_id(id)
+    {
+        let guard = cache_lock(id).lock().await;
+        if let Some(path) = find_cached_media(root, id).await? {
+            return Ok((guard, Some(path)));
+        }
+    }
+    let guard = cache_lock(&key.id).lock().await;
+    let path = find_cached_media(root, &key.id).await?;
+    Ok((guard, path))
 }
 
-/// Drops leftover in-progress downloads in a video cache directory.
-fn scrub_incomplete_downloads(cache_dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(cache_dir) else {
-        return;
+/// Keep filenames portable and leave space for the extension and collision
+/// suffix. Truncate at character boundaries even for long Unicode titles.
+fn clean_title(title: &str) -> String {
+    let mut stem = String::new();
+    for c in sanitize_filename::sanitize(title).chars() {
+        if stem.len() + c.len_utf8() > 180 {
+            break;
+        }
+        if c.is_alphanumeric() {
+            stem.push(c);
+        } else if matches!(c, ' ' | '-' | '_') && !stem.is_empty() && !stem.ends_with('_') {
+            stem.push('_');
+        }
+    }
+    let stem = stem.trim_end_matches('_');
+    if safe_component(stem) {
+        stem.into()
+    } else {
+        "video".into()
+    }
+}
+
+/// Rename only complete regular files. Leave an existing file, including an
+/// undersized one or a symlink, untouched when the title collides.
+async fn publish_completed_download(
+    temp: &Path,
+    dir: &Path,
+    stem: &str,
+    extension: &str,
+) -> Result<PathBuf, DownloadError> {
+    let meta = tokio::fs::symlink_metadata(temp).await?;
+    if !meta.is_file() || meta.len() < MIN_VALID_MEDIA_SIZE_BYTES {
+        return Err("Downloaded file is missing or too small".into());
+    }
+    if !tokio::fs::symlink_metadata(dir).await?.is_dir() {
+        return Err("Invalid cache directory".into());
+    }
+    let mut target = dir.join(format!("{stem}.{extension}"));
+    match tokio::fs::symlink_metadata(&target).await {
+        Ok(_) => target = dir.join(format!("{stem}_{}.{extension}", Uuid::new_v4())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    tokio::fs::rename(temp, &target).await?;
+    touch_access(dir).await;
+    Ok(target)
+}
+
+/// Own the child handle for the entire job. The wrapper's executor kills
+/// on its internal timeout but not when the parent request is cancelled.
+fn media_command(binary: &Path) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.env_remove("SNATCHR_API_TOKEN")
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
+fn yt_dlp_command(libraries: &Libraries) -> Command {
+    let mut cmd = media_command(&libraries.youtube);
+    // The fork's builder arguments only apply to downloads. Apply these
+    // settings to extraction too, including watch URLs with playlist IDs.
+    cmd.args([
+        "--no-progress",
+        "--no-playlist",
+        "--playlist-end",
+        "1",
+        "--user-agent",
+        BROWSER_USER_AGENT,
+        "--ffmpeg-location",
+    ])
+    .arg(&libraries.ffmpeg);
+    cmd
+}
+
+async fn metadata(libraries: &Libraries, url: &str) -> Result<Video, DownloadError> {
+    use tokio::io::AsyncReadExt;
+    const MAX_METADATA_BYTES: u64 = 32 * 1024 * 1024;
+    let mut child = yt_dlp_command(libraries)
+        .args(["--dump-single-json", "--", url])
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()
+        .ok_or("Missing metadata stream")?
+        .take(MAX_METADATA_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await?;
+    if bytes.len() as u64 > MAX_METADATA_BYTES {
+        return Err("Source metadata is too large".into());
+    }
+    if !child.wait().await?.success() {
+        return Err("Unable to read this media. Check the URL and source availability.".into());
+    }
+    let mut video: Video = tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes))
+        .await?
+        .map_err(|_| "Unexpected metadata from yt-dlp")?;
+    for format in &mut video.formats {
+        format.video_id = Some(video.id.clone());
+    }
+    Ok(video)
+}
+
+fn needs_extractor(format: &Format) -> bool {
+    format.download_info.cookies.is_some()
+        || format.download_info.manifest_url.is_some()
+        || format.storyboard_info.fragments.is_some()
+        || format.protocol != Protocol::Https
+}
+
+/// Let yt-dlp retain extractor headers and handle HTTP/HLS audio, protected
+/// CDNs and split DASH streams in their original extractor context.
+async fn download_with_extractor(
+    libraries: &Libraries,
+    url: &str,
+    format_id: &str,
+    output: &Path,
+) -> Result<(), DownloadError> {
+    let mut cmd = yt_dlp_command(libraries);
+    if format_id.contains('+') {
+        cmd.args(["--merge-output-format", "mp4"]);
+    }
+    // -o uses percent-based templates. The configured directory is literal.
+    let status = cmd
+        .args(["--no-mtime", "-f", format_id, "-o"])
+        .arg(output.to_string_lossy().replace('%', "%%"))
+        .args(["--", url])
+        .status()
+        .await?;
+    if !status.success() {
+        return Err("yt-dlp could not download the selected format".into());
+    }
+    Ok(())
+}
+
+/// Download direct streams concurrently with the fork's HTTP fetcher. Merge
+/// only separate tracks. FFmpeg may read local streams but cannot open remote
+/// URLs embedded in an untrusted input file.
+async fn download_direct(
+    config: &Config,
+    libraries: &Libraries,
+    video: &Format,
+    audio: Option<&Format>,
+    stage: &Path,
+    output: &Path,
+) -> Result<(), DownloadError> {
+    let fetcher = Downloader::builder(libraries.clone(), stage)
+        .with_user_agent(BROWSER_USER_AGENT)
+        .with_timeout(Duration::from_secs(config.timeout_seconds))
+        .with_max_concurrent_downloads(config.max_concurrent_downloads)
+        .build()
+        .await?;
+    let Some(audio) = audio else {
+        fetcher.download_format_to_path(video, output).await?;
+        return Ok(());
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() && is_incomplete_media_file(&path) {
-            let _ = std::fs::remove_file(&path);
+    let video_path = stage.join(format!("video.{}", video.download_info.ext.as_str()));
+    let audio_ext = audio.download_info.ext.as_str();
+    let audio_path = stage.join(format!("audio.{audio_ext}"));
+    tokio::try_join!(
+        fetcher.download_format_to_path(video, &video_path),
+        fetcher.download_format_to_path(audio, &audio_path)
+    )?;
+    // Preserve the fork's MP4 mux policy for separate audio streams.
+    let codec = if matches!(audio_ext, "m4a" | "aac") {
+        "copy"
+    } else {
+        "aac"
+    };
+    let status = media_command(&libraries.ffmpeg)
+        .args(["-nostdin", "-protocol_whitelist", "file", "-i"])
+        .arg(&audio_path)
+        .args(["-protocol_whitelist", "file", "-i"])
+        .arg(&video_path)
+        .args([
+            "-map",
+            "0:a",
+            "-map",
+            "1:v",
+            "-c:v",
+            "copy",
+            "-c:a",
+            codec,
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(output)
+        .status()
+        .await?;
+    if !status.success() {
+        return Err("FFmpeg could not merge the selected streams".into());
+    }
+    Ok(())
+}
+
+async fn save_media(
+    config: &Config,
+    libraries: &Libraries,
+    url: &str,
+    video: &Video,
+    dir: &Path,
+) -> Result<PathBuf, DownloadError> {
+    let picture = video.select_video_format(config.video_quality, config.video_codec.clone());
+    let audio = if picture.is_some_and(|v| v.format_type().is_audio_and_video()) {
+        None
+    } else {
+        video.select_audio_format(config.audio_quality, config.audio_codec.clone())
+    };
+    let extension = match (picture, audio) {
+        (None, None) => return Err("No compatible media format available".into()),
+        (None, Some(track)) => track.download_info.ext.as_str(),
+        (Some(_), _) => "mp4",
+    };
+    if !is_media_file(Path::new(&format!("media.{extension}"))) {
+        return Err("Unsupported audio file extension".into());
+    }
+    for format in [picture, audio].into_iter().flatten() {
+        if let Some(target) = &format.download_info.url {
+            check_destination(target, config.allow_private_networks).await?;
         }
     }
+    match tokio::fs::create_dir(dir).await {
+        Ok(()) => {}
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists
+                && tokio::fs::symlink_metadata(dir).await?.is_dir() => {}
+        Err(e) => return Err(e.into()),
+    }
+    // Isolate wrapper fragments, FFmpeg inputs and partial results. Dropping
+    // the job only removes its own staging directory, even after a timeout.
+    let stage = StageDir::new(dir, "partial").await?;
+    let output = stage.0.join(format!("media.{extension}"));
+    match (picture, audio) {
+        (Some(v), a) if !needs_extractor(v) && !a.is_some_and(needs_extractor) => {
+            download_direct(config, libraries, v, a, &stage.0, &output).await?;
+        }
+        (Some(v), Some(a)) => {
+            let format_id = format!("{}+{}", v.format_id, a.format_id);
+            download_with_extractor(libraries, url, &format_id, &output).await?;
+        }
+        (Some(track), None) | (None, Some(track)) => {
+            download_with_extractor(libraries, url, &track.format_id, &output).await?;
+        }
+        (None, None) => return Err("No compatible media format available".into()),
+    }
+    publish_completed_download(&output, dir, &clean_title(&video.title), extension).await
 }
 
-/// Publishes a completed download by renaming the temp file into place.
-/// Rejects undersized outputs so they never become cache hits.
-fn publish_completed_download(
-    temp_path: &Path,
-    final_path: &Path,
-) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let size = std::fs::metadata(temp_path)?.len();
-    if size < MIN_VALID_MEDIA_SIZE_BYTES {
-        let _ = std::fs::remove_file(temp_path);
-        return Err(format!("Downloaded file too small ({size} bytes), refusing to cache").into());
-    }
+async fn run_download(
+    config: &Config,
+    url: &str,
+    job_id: &str,
+) -> Result<(PathBuf, bool), DownloadError> {
+    let root = Path::new(&config.download_dir);
+    // A cache hit works offline and never initializes either external tool.
+    let reservation = if let Some(key) = CacheKey::for_url(url) {
+        let (guard, hit) = reserve(root, &key).await?;
+        if let Some(path) = hit {
+            info!(job = job_id, video = %key.id, "Cache hit, skipped metadata");
+            return Ok((path, true));
+        }
+        Some((key.id, guard))
+    } else {
+        None
+    };
+    check_destination(url, config.allow_private_networks).await?;
+    info!(job = job_id, "Fetching metadata");
+    let (libraries, video) = {
+        let _binary_guard = BINARY_LOCK.read().await;
+        let libraries = ensure_binaries().await?;
+        let video = metadata(&libraries, url).await?;
+        (libraries, video)
+    };
+    let key = CacheKey::for_metadata(url, &video.id).ok_or("Invalid source ID")?;
+    debug!(job = job_id, video = %key.id, "Metadata fetched");
 
-    if final_path.exists() {
-        std::fs::remove_file(final_path)?;
-    }
-    std::fs::rename(temp_path, final_path)?;
-    Ok(final_path.to_path_buf())
+    // Short links can resolve to a different canonical ID. Release the
+    // original lock before acquiring another, including the binary lock.
+    let _guard = match reservation {
+        Some((id, guard)) if id == key.id => guard,
+        other => {
+            drop(other);
+            let (guard, hit) = reserve(root, &key).await?;
+            if let Some(path) = hit {
+                info!(job = job_id, video = %key.id, "Cache hit after metadata");
+                return Ok((path, true));
+            }
+            guard
+        }
+    };
+    info!(
+        job = job_id, video = %key.id, quality = ?config.video_quality,
+        vcodec = ?config.video_codec, acodec = ?config.audio_codec, "Downloading"
+    );
+    let _binary_guard = BINARY_LOCK.read().await;
+    let path = save_media(config, &libraries, url, &video, &root.join(&key.id)).await?;
+    Ok((path, false))
 }
 
-/*
- * Downloads a video from the given URL and associates it with a job ID.
- * Measures download duration, logs progress and errors.
- * Creates job-specific directory, sanitizes filenames, and uses quality and codec config.
- * Returns the final path of the downloaded file and the duration taken.
- */
-pub fn download_video(
+/// The request deadline owns this future. Cancellation drops active child
+/// handles, directory guards and the cache lock on the server runtime.
+pub async fn download_video(
+    config: &Config,
     url: String,
     job_id: String,
-) -> Result<(PathBuf, Duration), Box<dyn std::error::Error>> {
+) -> Result<(PathBuf, bool), DownloadError> {
     let start = Instant::now();
-    let config = Config::from_env();
-
-    info!(job = %job_id, url = %url, "Job started");
-
-    // Check if download directory exists
-    let download_dir = PathBuf::from(&config.download_dir);
-    if !download_dir.exists() {
-        error!(job = %job_id, dir = %download_dir.display(), "Download directory missing");
-        return Err(format!(
-            "Download directory does not exist: {}. Please create the directory or configure the DOWNLOAD_DIR environment variable.",
-            download_dir.display()
-        )
-        .into());
+    info!(job = %job_id, "Job started");
+    let result = run_download(config, &url, &job_id).await;
+    let elapsed = start.elapsed().as_millis();
+    match &result {
+        Ok((path, cached)) => info!(
+            job = %job_id, cached, path = %path.display(), took_ms = elapsed, "Download complete"
+        ),
+        // Extractor and HTTP errors can contain signed URLs. Only log
+        // operational context here; the public handler selects safe wording.
+        Err(_) => error!(job = %job_id, took_ms = elapsed, "Download failed"),
     }
-
-    // Fast path: parse the platform id from the URL and reuse a cached file
-    // without initializing yt-dlp or fetching metadata.
-    if let Some(key) = CacheKey::for_url(&url)
-        && let Some(path) = lookup(&download_dir, &key)
-    {
-        let duration = start.elapsed();
-        info!(
-            job = %job_id,
-            video = %key.id,
-            path = %path.display(),
-            took = format_args!("{:.2}s", duration.as_secs_f64()),
-            "Cache hit, skipped metadata"
-        );
-        return Ok((path, duration));
-    }
-
-    let fetcher = init_yt_dlp().map_err(|e| {
-        error!(job = %job_id, "yt-dlp initialization failed");
-        e as Box<dyn std::error::Error>
-    })?;
-
-    // Create a runtime to run async video info fetching and downloading
-    let rt = tokio::runtime::Runtime::new()?;
-
-    // Store video_id
-    let cached_video_id = RefCell::new(Option::<String>::None);
-
-    let result = rt.block_on(async {
-        info!(job = %job_id, "Fetching metadata");
-        let video = fetcher.fetch_video_infos(url.clone()).await?;
-
-        info!(job = %job_id, title = %video.title, "Metadata fetched");
-
-        // Fallback cache check using yt-dlp's canonical id (covers short links
-        // and URL shapes we couldn't parse up front).
-        let key = CacheKey::for_metadata(&url, &video.id).ok_or("Invalid source ID")?;
-        let video_id = &key.id;
-        *cached_video_id.borrow_mut() = Some(video_id.clone());
-        if let Some(path) = lookup(&download_dir, &key) {
-            info!(
-                job = %job_id,
-                video = %video_id,
-                path = %path.display(),
-                "Cache hit after metadata"
-            );
-            return Ok(path);
-        }
-
-        // Cache miss — download into downloads/{video_id}/
-        let cache_dir = download_dir.join(video_id);
-        std::fs::create_dir_all(&cache_dir)?;
-        scrub_incomplete_downloads(&cache_dir);
-        debug!(job = %job_id, dir = %cache_dir.display(), "Cache directory created");
-
-        // Helper function to clean the filename
-        fn clean(filename: &str) -> String {
-            filename
-                .trim()
-                .chars()
-                .filter_map(|c| match c {
-                    c if c.is_alphanumeric() => Some(c),
-                    ' ' | '-' | '_' => Some('_'), // Normalize separators to underscores
-                    _ => None,                    // Remove invalid characters
-                })
-                .collect::<String>()
-                .chars()
-                .fold(String::new(), |mut acc, c| {
-                    // Prevent consecutive underscores
-                    if c == '_' && acc.ends_with('_') {
-                        acc
-                    } else {
-                        acc.push(c);
-                        acc
-                    }
-                })
-                .trim_matches('_') // Remove leading/trailing underscores
-                .to_string()
-        }
-
-        // Sanitize filename to avoid illegal characters
-        let clean_title = clean(&sanitize_filename::sanitize(&video.title));
-        let clean_title = if clean_title.is_empty() {
-            "video".to_string()
-        } else {
-            clean_title
-        };
-        // Audio-only sources need an audio format rather than the video pipeline.
-        let audio_format = if video.formats.iter().any(|format| {
-            let kind = format.format_type();
-            kind.is_video() || kind.is_audio_and_video()
-        }) {
-            None
-        } else {
-            Some(
-                video
-                    .select_audio_format(config.audio_quality, config.audio_codec.clone())
-                    .ok_or("No audio format available")?,
-            )
-        };
-        let extension = match audio_format {
-            Some(format) => format.download_info.ext.as_str(),
-            None => "mp4",
-        };
-        if !is_media_file(&PathBuf::from(format!("media.{extension}"))) {
-            return Err(format!("Unsupported audio file extension: {extension}").into());
-        }
-
-        // Preserve the selected container extension and hide partial files until publication.
-        let job_suffix = job_id.get(..8).unwrap_or("download");
-        let temp_relative = format!("{video_id}/.{clean_title}.{job_suffix}.tmp.{extension}");
-        let final_relative = format!("{video_id}/{clean_title}.{extension}");
-        let final_path = download_dir.join(&final_relative);
-
-        info!(
-            job = %job_id,
-            video = %video_id,
-            quality = ?config.video_quality,
-            vcodec = ?config.video_codec,
-            acodec = ?config.audio_codec,
-            "Downloading"
-        );
-
-        // Download to a temp name, then rename into place only if it looks valid.
-        let download_result = if let Some(format) = audio_format {
-            // Let yt-dlp handle SoundCloud's HTTP/HLS streams and extractor headers.
-            fetcher
-                .download_format_with_ytdlp(
-                    &url,
-                    &format.format_id,
-                    download_dir.join(&temp_relative),
-                )
-                .await
-        } else {
-            fetcher
-                .download(&video, &temp_relative)
-                .video_quality(config.video_quality)
-                .video_codec(config.video_codec.clone())
-                .audio_quality(config.audio_quality)
-                .audio_codec(config.audio_codec.clone())
-                .execute()
-                .await
-        };
-        let temp_path = match download_result {
-            Ok(path) => path,
-            Err(e) => {
-                let leftover = download_dir.join(&temp_relative);
-                let _ = std::fs::remove_file(&leftover);
-                return Err(e.into());
-            }
-        };
-
-        let published = match publish_completed_download(&temp_path, &final_path) {
-            Ok(path) => path,
-            Err(e) => {
-                let _ = std::fs::remove_file(&temp_path);
-                return Err(e);
-            }
-        };
-
-        Ok::<_, Box<dyn std::error::Error>>(published)
-    });
-
-    let duration = start.elapsed();
-
-    // Log and return results based on success or failure
-    match result {
-        Ok(video_path) => {
-            let video_id_borrowed = cached_video_id.borrow();
-            let video_id_log = video_id_borrowed.as_deref().unwrap_or("unknown");
-            info!(
-                job = %job_id,
-                video = %video_id_log,
-                path = %video_path.display(),
-                took = format_args!("{:.2}s", duration.as_secs_f64()),
-                "Download complete"
-            );
-            Ok((video_path, duration))
-        }
-        Err(e) => {
-            error!(
-                job = %job_id,
-                error = %e,
-                took = format_args!("{:.2}s", duration.as_secs_f64()),
-                "Download failed"
-            );
-            Err(e)
-        }
-    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::{OsStr, OsString};
     use std::fs;
     use uuid::Uuid;
 
@@ -466,38 +529,8 @@ mod tests {
         assert!(dir.0.join("new").is_file());
     }
 
-    struct EnvVarGuard {
-        key: &'static str,
-        previous: Option<OsString>,
-    }
-
-    impl EnvVarGuard {
-        fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
-            let previous = std::env::var_os(key);
-
-            // This ignored test must be run by itself with one test thread.
-            unsafe {
-                std::env::set_var(key, value);
-            }
-
-            Self { key, previous }
-        }
-    }
-
-    impl Drop for EnvVarGuard {
-        fn drop(&mut self) {
-            unsafe {
-                if let Some(previous) = &self.previous {
-                    std::env::set_var(self.key, previous);
-                } else {
-                    std::env::remove_var(self.key);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn find_cached_media_ignores_incomplete_temp_files() {
+    #[tokio::test]
+    async fn find_cached_media_ignores_incomplete_temp_files() {
         let download_dir = TempDownloadDir::new();
         let video_id = "abc123";
         let video_dir = download_dir.0.join(video_id);
@@ -509,63 +542,81 @@ mod tests {
         )
         .unwrap();
 
-        assert!(find_cached_media(&download_dir.0, video_id).is_none());
+        assert!(
+            find_cached_media(&download_dir.0, video_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         let final_path = video_dir.join("Title.mp4");
         fs::write(&final_path, vec![0_u8; MIN_VALID_MEDIA_SIZE_BYTES as usize]).unwrap();
         assert_eq!(
-            find_cached_media(&download_dir.0, video_id),
+            find_cached_media(&download_dir.0, video_id).await.unwrap(),
             Some(final_path)
         );
     }
 
-    #[test]
-    fn audio_cache_ignores_and_scrubs_partial_files() {
+    #[tokio::test]
+    async fn audio_cache_ignores_other_jobs_partial_files() {
         let download_dir = TempDownloadDir::new();
         let media_dir = download_dir.0.join("soundcloud-id");
         fs::create_dir_all(&media_dir).unwrap();
         let partial = media_dir.join(".Track.job12345.tmp.m4a");
         fs::write(&partial, vec![0_u8; MIN_VALID_MEDIA_SIZE_BYTES as usize]).unwrap();
-        assert!(find_cached_media(&download_dir.0, "soundcloud-id").is_none());
+        assert!(
+            find_cached_media(&download_dir.0, "soundcloud-id")
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         let final_path = media_dir.join("Track.m4a");
         fs::write(&final_path, vec![0_u8; MIN_VALID_MEDIA_SIZE_BYTES as usize]).unwrap();
-        scrub_incomplete_downloads(&media_dir);
-        assert!(!partial.exists());
+        assert!(partial.exists());
         assert_eq!(
-            find_cached_media(&download_dir.0, "soundcloud-id"),
+            find_cached_media(&download_dir.0, "soundcloud-id")
+                .await
+                .unwrap(),
             Some(final_path)
         );
     }
 
-    #[test]
-    fn publish_rejects_undersized_downloads() {
+    #[tokio::test]
+    async fn publish_rejects_undersized_downloads() {
         let download_dir = TempDownloadDir::new();
-        let temp = download_dir.0.join(".video.tmp.mp4");
+        let stage = StageDir::new(&download_dir.0, "partial").await.unwrap();
+        let temp = stage.0.join(".video.tmp.mp4");
         let final_path = download_dir.0.join("video.mp4");
         fs::write(&temp, b"tiny").unwrap();
 
-        let err = publish_completed_download(&temp, &final_path).unwrap_err();
+        let err = publish_completed_download(&temp, &download_dir.0, "video", "mp4")
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("too small"));
+        drop(stage);
         assert!(!temp.exists());
         assert!(!final_path.exists());
     }
 
-    #[test]
-    fn publish_renames_valid_download_into_place() {
+    #[tokio::test]
+    async fn publish_renames_valid_download_into_place() {
         let download_dir = TempDownloadDir::new();
-        let temp = download_dir.0.join(".video.tmp.mp4");
+        let stage = StageDir::new(&download_dir.0, "partial").await.unwrap();
+        let temp = stage.0.join(".video.tmp.mp4");
         let final_path = download_dir.0.join("video.mp4");
         fs::write(&temp, vec![0_u8; MIN_VALID_MEDIA_SIZE_BYTES as usize]).unwrap();
 
-        let published = publish_completed_download(&temp, &final_path).unwrap();
+        let published = publish_completed_download(&temp, &download_dir.0, "video", "mp4")
+            .await
+            .unwrap();
         assert_eq!(published, final_path);
         assert!(final_path.exists());
         assert!(!temp.exists());
     }
 
-    #[test]
-    fn cache_hit_from_url_skips_yt_dlp() {
+    #[tokio::test]
+    async fn cache_hit_from_url_skips_yt_dlp() {
         let download_dir = TempDownloadDir::new();
         let video_id = "dQw4w9WgXcQ";
         let video_dir = download_dir.0.join(video_id);
@@ -578,18 +629,173 @@ mod tests {
         )
         .expect("cached file should be written");
 
-        let _download_dir = EnvVarGuard::set("DOWNLOAD_DIR", &download_dir.0);
-        let (path, _duration) = download_video(
+        let config = Config {
+            download_dir: download_dir.0.display().to_string(),
+            ..Config::default()
+        };
+        let (path, cached) = download_video(
+            &config,
             format!("https://www.youtube.com/watch?v={video_id}"),
             "cache-hit-test".to_string(),
         )
+        .await
         .expect("cached video should be returned without downloading");
+        assert!(cached);
+        assert!(video_dir.join(".last_accessed").is_file());
 
         assert_eq!(path, cached_file);
     }
 
-    // These tests mutate process-wide configuration, so run them serially.
-    fn assert_live_download(platform: &str, default_url: &str, expected_audio: bool) {
+    #[test]
+    fn normalizes_long_titles_without_breaking_unicode_or_creating_device_names() {
+        assert_eq!(clean_title(" .. "), "video");
+        assert_eq!(clean_title("CON"), "video");
+        assert_eq!(clean_title(" A - b___c "), "A_b_c");
+        let title = clean_title(&"東京".repeat(70));
+        assert!(title.len() <= 180);
+        assert!(title.starts_with("東京"));
+        assert!(safe_component(&title));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn rejects_symlinked_directories_and_ignores_symlinked_files() {
+        use std::os::unix::fs::symlink;
+        let root = TempDownloadDir::new();
+        let other = TempDownloadDir::new();
+        fs::write(other.0.join("clip.mp4"), vec![1; 1024]).unwrap();
+        symlink(&other.0, root.0.join("linked")).unwrap();
+        assert!(find_cached_media(&root.0, "linked").await.is_err());
+        assert!(find_cached_media(&root.0, "../invalid").await.is_err());
+        let cache = root.0.join("normal");
+        fs::create_dir(&cache).unwrap();
+        let link = cache.join("clip.mp4");
+        symlink(other.0.join("clip.mp4"), &link).unwrap();
+        assert!(
+            find_cached_media(&root.0, "normal")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            publish_completed_download(&link, &cache, "clip", "mp4")
+                .await
+                .is_err()
+        );
+
+        let stage = StageDir::new(&cache, "partial").await.unwrap();
+        let temp = stage.0.join("media.mp4");
+        fs::write(&temp, vec![2; 1024]).unwrap();
+        let saved = publish_completed_download(&temp, &cache, "clip", "mp4")
+            .await
+            .unwrap();
+        assert_ne!(saved, link);
+        assert_eq!(fs::read(link).unwrap(), vec![1; 1024]);
+        assert!(!other.0.join(".last_accessed").exists());
+    }
+
+    #[tokio::test]
+    async fn concurrent_request_waits_for_existing_writer_then_reuses_publication() {
+        let root = TempDownloadDir::new();
+        let url = "https://youtu.be/dQw4w9WgXcQ";
+        let key = CacheKey::for_url(url).unwrap();
+        let (guard, hit) = reserve(&root.0, &key).await.unwrap();
+        assert!(hit.is_none());
+        let config = Config {
+            download_dir: root.0.display().to_string(),
+            ..Config::default()
+        };
+        let second = download_video(&config, url.into(), "waiter".into());
+        tokio::pin!(second);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), &mut second)
+                .await
+                .is_err()
+        );
+        let cache = root.0.join(&key.id);
+        fs::create_dir(&cache).unwrap();
+        let file = cache.join("video.mp4");
+        fs::write(&file, vec![1; 1024]).unwrap();
+        drop(guard);
+        let result = tokio::time::timeout(Duration::from_secs(2), second)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result, (file, true));
+    }
+
+    #[cfg(unix)]
+    fn mock_tools(dir: &Path, body: &str) -> Libraries {
+        use std::os::unix::fs::PermissionsExt;
+        let tool = dir.join("yt-dlp");
+        fs::write(&tool, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+        Libraries::new(tool, dir.join("ffmpeg"))
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn audio_extraction_and_publication_use_one_item_and_preserve_format() {
+        let root = TempDownloadDir::new();
+        let libraries = mock_tools(
+            &root.0,
+            r#"
+case " $* " in
+    *" --no-playlist "*) ;;
+    *) exit 1 ;;
+esac
+case " $* " in
+    *" --dump-single-json "*)
+        printf '%s' '{"id":"123","title":"A track","extractor":"test","extractor_key":"Test","_version":{"version":"1","repository":"test"},"formats":[{"format_id":"audio","format":"audio","acodec":"mp4a","ext":"m4a","http_headers":{}}]}'
+        ;;
+    *" -f audio "*)
+        while [ "$1" != "-o" ]; do shift; done
+        dd if=/dev/zero of="$2" bs=1024 count=2 2>/dev/null
+        ;;
+    *) exit 1 ;;
+esac
+"#,
+        );
+        let url = "https://media.example.org/song";
+        let video = metadata(&libraries, url).await.unwrap();
+        assert_eq!(video.formats[0].video_id.as_deref(), Some("123"));
+        let dir = root.0.join("cache-entry");
+        let file = save_media(&Config::default(), &libraries, url, &video, &dir)
+            .await
+            .unwrap();
+        assert_eq!(file, dir.join("A_track.m4a"));
+        assert_eq!(fs::metadata(file).unwrap().len(), 2048);
+        assert!(dir.join(".last_accessed").is_file());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancellation_stops_an_active_extractor() {
+        let root = TempDownloadDir::new();
+        let libs = mock_tools(
+            &root.0,
+            r#"
+printf 'started' > "$0.started"
+sleep 0.4
+printf 'finished' > "$0.finished"
+"#,
+        );
+        let job = tokio::spawn(async move { metadata(&libs, "https://media.example.org/a").await });
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !root.0.join("yt-dlp.started").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        job.abort();
+        assert!(job.await.unwrap_err().is_cancelled());
+        tokio::time::sleep(Duration::from_millis(550)).await;
+        assert!(!root.0.join("yt-dlp.finished").exists());
+    }
+
+    async fn assert_live_download(platform: &str, default_url: &str, expected_audio: bool) {
         // Exercise the default relative-directory layout as well as absolute paths.
         let download_dir = if platform == "FACEBOOK" {
             let path = PathBuf::from(format!("snatchr-download-test-{}", Uuid::new_v4()));
@@ -598,20 +804,24 @@ mod tests {
         } else {
             TempDownloadDir::new()
         };
-        let _download_dir = EnvVarGuard::set("DOWNLOAD_DIR", &download_dir.0);
-        let _video_quality = EnvVarGuard::set("VIDEO_QUALITY", "Low");
-        let _video_codec = EnvVarGuard::set("VIDEO_CODEC", "avc1");
-        let _audio_quality = EnvVarGuard::set("AUDIO_QUALITY", "Low");
-        let _audio_codec = EnvVarGuard::set("AUDIO_CODEC", "any");
+        let config = Config {
+            download_dir: download_dir.0.display().to_string(),
+            video_quality: yt_dlp::model::VideoQuality::Low,
+            video_codec: yt_dlp::model::VideoCodecPreference::AVC1,
+            audio_quality: yt_dlp::model::AudioQuality::Low,
+            audio_codec: yt_dlp::model::AudioCodecPreference::Any,
+            ..Config::default()
+        };
         let url = std::env::var(format!("SNATCHR_TEST_{platform}_URL"))
             .unwrap_or_else(|_| default_url.to_string());
 
-        let (path, duration) = download_video(url.clone(), format!("{platform}-smoke-test"))
+        let (path, cached) = download_video(&config, url.clone(), format!("{platform}-smoke-test"))
+            .await
             .expect("Media should download successfully");
         assert!(path.starts_with(&download_dir.0));
         assert!(is_media_file(&path));
         assert!(fs::metadata(&path).unwrap().len() >= MIN_VALID_MEDIA_SIZE_BYTES);
-        assert!(!duration.is_zero());
+        assert!(!cached);
         if expected_audio {
             assert_ne!(path.extension().unwrap(), "mp4");
         } else {
@@ -636,89 +846,98 @@ mod tests {
             assert!(audio.status.success(), "Reddit audio should be preserved");
         }
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let (cached, _) = download_video(url, format!("{platform}-cache-test"))
+        let (cached, hit) = download_video(&config, url, format!("{platform}-cache-test"))
+            .await
             .expect("Completed media should be cached");
+        assert!(hit);
         assert_eq!(cached, path);
         assert_eq!(fs::metadata(&cached).unwrap().modified().unwrap(), modified);
     }
 
-    #[test]
-    #[ignore = "downloads a real YouTube video; run manually with one test thread"]
-    fn downloads_real_youtube_video() {
+    #[tokio::test]
+    #[ignore = "downloads a real YouTube video"]
+    async fn downloads_real_youtube_video() {
         assert_live_download(
             "YOUTUBE",
             "https://www.youtube.com/watch?v=tCDvOQI3pco",
             false,
-        );
+        )
+        .await;
     }
 
-    #[test]
-    #[ignore = "downloads a real TikTok video; run manually with one test thread"]
-    fn downloads_real_tiktok_video() {
+    #[tokio::test]
+    #[ignore = "downloads a real TikTok video"]
+    async fn downloads_real_tiktok_video() {
         assert_live_download(
             "TIKTOK",
             "https://www.tiktok.com/@rickastleyofficial/video/7593022588272561430",
             false,
-        );
+        )
+        .await;
     }
 
-    #[test]
-    #[ignore = "downloads a real Instagram reel; run manually with one test thread"]
-    fn downloads_real_instagram_video() {
+    #[tokio::test]
+    #[ignore = "downloads a real Instagram reel"]
+    async fn downloads_real_instagram_video() {
         assert_live_download(
             "INSTAGRAM",
             "https://www.instagram.com/reel/Chunk8-jurw/",
             false,
-        );
+        )
+        .await;
     }
 
-    #[test]
-    #[ignore = "downloads a real SoundCloud track; run manually with one test thread"]
-    fn downloads_real_soundcloud_track() {
+    #[tokio::test]
+    #[ignore = "downloads a real SoundCloud track"]
+    async fn downloads_real_soundcloud_track() {
         assert_live_download(
             "SOUNDCLOUD",
             "https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy",
             true,
-        );
+        )
+        .await;
     }
 
-    #[test]
-    #[ignore = "downloads a real Facebook video; run manually with one test thread"]
-    fn downloads_real_facebook_video() {
+    #[tokio::test]
+    #[ignore = "downloads a real Facebook video"]
+    async fn downloads_real_facebook_video() {
         assert_live_download(
             "FACEBOOK",
             "https://www.facebook.com/cnn/videos/10155529876156509/",
             false,
-        );
+        )
+        .await;
     }
 
-    #[test]
-    #[ignore = "downloads a real X video; run manually with one test thread"]
-    fn downloads_real_x_video() {
+    #[tokio::test]
+    #[ignore = "downloads a real X video"]
+    async fn downloads_real_x_video() {
         assert_live_download(
             "X",
             "https://x.com/captainamerica/status/719944021058060289",
             false,
-        );
+        )
+        .await;
     }
 
-    #[test]
-    #[ignore = "downloads a real Reddit video; run manually with one test thread"]
-    fn downloads_real_reddit_video() {
+    #[tokio::test]
+    #[ignore = "downloads a real Reddit video"]
+    async fn downloads_real_reddit_video() {
         assert_live_download(
             "REDDIT",
             "https://www.reddit.com/r/videos/comments/6rrwyj/that_small_heart_attack/",
             false,
-        );
+        )
+        .await;
     }
 
-    #[test]
-    #[ignore = "downloads a silent Reddit video; run manually with one test thread"]
-    fn downloads_real_reddit_silent_video() {
+    #[tokio::test]
+    #[ignore = "downloads a silent Reddit video"]
+    async fn downloads_real_reddit_silent_video() {
         assert_live_download(
             "REDDIT_SILENT",
             "https://www.reddit.com/r/aww/comments/90bu6w/heat_index_was_110_degrees_so_we_offered_him_a/",
             false,
-        );
+        ).await;
     }
 }

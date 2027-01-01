@@ -40,7 +40,10 @@ const BLUE: &str = "\x1b[38;2;147;197;253m";
 /// Initializes the global tracing subscriber with the custom formatter.
 pub fn init() {
     let ansi = std::io::stdout().is_terminal();
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // The wrapper logs source URLs, signed CDN links and request headers.
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info"))
+        .add_directive("yt_dlp=off".parse().unwrap());
 
     tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -167,22 +170,43 @@ fn clock_hms() -> (u64, u64, u64) {
 
 /// Axum middleware: logs every request as `METHOD /path status=… ms=…`.
 /// Level escalates with the response class: 2xx/3xx info, 4xx warn, 5xx error.
-pub async fn log_requests(req: Request, next: Next) -> Response {
+pub async fn log_requests(mut req: Request, next: Next) -> Response {
     let method = req.method().clone();
-    let path = req.uri().path().to_string();
+    // Log the route template instead of user-provided filenames and query strings.
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|p| p.as_str().to_owned())
+        .unwrap_or_else(|| "<unmatched>".into());
+    let job = uuid::Uuid::new_v4();
+    req.extensions_mut().insert(job);
     let start = Instant::now();
 
-    let response = next.run(req).await;
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    headers.insert("x-request-id", job.to_string().parse().unwrap());
+    headers.insert(
+        "x-content-type-options",
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        "referrer-policy",
+        axum::http::HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        "cache-control",
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
 
     let status = response.status().as_u16();
     let ms = start.elapsed().as_millis();
 
     if response.status().is_server_error() {
-        tracing::error!(target: "http", status, ms, "{method} {path}");
+        tracing::error!(target: "http", %job, status, ms, "{method} {path}");
     } else if response.status().is_client_error() {
-        tracing::warn!(target: "http", status, ms, "{method} {path}");
+        tracing::warn!(target: "http", %job, status, ms, "{method} {path}");
     } else {
-        tracing::info!(target: "http", status, ms, "{method} {path}");
+        tracing::info!(target: "http", %job, status, ms, "{method} {path}");
     }
 
     response

@@ -43,7 +43,10 @@ fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(download_page))
         .route("/health", get(health_check))
-        .route("/download", post(download_handler))
+        .route(
+            "/download",
+            post(download_handler).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
         .route("/files/{video_id}/{filename}", get(serve_file))
         .layer(axum::middleware::from_fn(logger::log_requests))
         .with_state(state)

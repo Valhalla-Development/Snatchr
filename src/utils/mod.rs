@@ -4,6 +4,8 @@
  * Contains cleanup, console logging, yt-dlp updates, and URL→cache-id helpers.
  */
 pub mod cleanup;
+pub mod destination;
+pub(crate) use destination::check_destination;
 pub mod logger;
 pub mod video_id;
 pub mod ytdlp_update;
