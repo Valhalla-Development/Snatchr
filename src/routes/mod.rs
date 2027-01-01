@@ -5,8 +5,10 @@
  * Contains the files route, which handles file serving.
  * Contains the health route, which handles health checks.
  * Contains the page route, which serves the HTML download page.
+ * Contains browser session endpoints and the optional API authentication layer.
  */
 pub mod download;
 pub mod files;
 pub mod health;
 pub mod page;
+pub mod session;

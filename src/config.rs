@@ -112,7 +112,6 @@ impl From<AudioCodecPreferenceEnv> for AudioCodecPreference {
  * Main configuration struct holding all configurable parameters.
  * This struct is used throughout the application to get settings.
  */
-#[derive(Debug)]
 pub struct Config {
     // Server binding info
     pub port: u16,
@@ -138,6 +137,7 @@ pub struct Config {
     pub enable_web_ui: bool,
     pub allow_private_networks: bool,
     pub ytdlp_auto_update: bool,
+    pub token_hash: Option<[u8; 32]>,
 }
 
 /*
@@ -162,6 +162,7 @@ impl Default for Config {
             enable_web_ui: true,
             allow_private_networks: false,
             ytdlp_auto_update: true,
+            token_hash: None,
         }
     }
 }
@@ -172,10 +173,27 @@ impl Config {
      * Falls back to default values when environment variables are missing or invalid.
      */
     pub fn from_env() -> Self {
-        dotenv().ok(); // Load .env file if present
+        if let Err(error) = dotenv()
+            && !error.not_found()
+        {
+            panic!("Could not load .env. Check its permissions and syntax");
+        }
         let default = Self::default();
 
         Self {
+            token_hash: match env::var("SNATCHR_API_TOKEN") {
+                Ok(value) if !value.is_empty() => {
+                    use sha2::{Digest, Sha256};
+                    assert!(
+                        (16..=1024).contains(&value.len())
+                            && value.bytes().all(|b| b.is_ascii_graphic()),
+                        "SNATCHR_API_TOKEN must contain 16 to 1024 visible ASCII characters without spaces"
+                    );
+                    Some(Sha256::digest(value.as_bytes()).into())
+                }
+                Err(env::VarError::NotUnicode(_)) => panic!("Invalid SNATCHR_API_TOKEN"),
+                _ => None,
+            },
             port: parse_env("PORT", default.port),
             host: parse_env("HOST", default.host),
             external_url: parse_env("EXTERNAL_URL", default.external_url),

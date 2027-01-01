@@ -230,10 +230,10 @@ pub fn print_banner(config: &Config) {
     let scheme = if config.use_https { "https" } else { "http" };
     let config_source = if std::env::var("DOCKER_ENV").is_ok() {
         "Docker environment".to_string()
-    } else if std::fs::read_to_string(".env").is_ok() {
+    } else if std::path::Path::new(".env").is_file() {
         ".env loaded".to_string()
     } else {
-        "defaults (no .env found — copy .env.example)".to_string()
+        "environment and defaults".to_string()
     };
 
     println!();
@@ -256,6 +256,14 @@ pub fn print_banner(config: &Config) {
             paint(GREEN, "enabled")
         } else {
             paint(AMBER, "disabled (API only)")
+        },
+    );
+    row(
+        "Access",
+        if config.token_hash.is_some() {
+            paint(GREEN, "token required")
+        } else {
+            paint(AMBER, "public")
         },
     );
     row(

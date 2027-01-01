@@ -14,6 +14,7 @@ use routes::download::download_handler;
 use routes::files::serve_file;
 use routes::health::health_check;
 use routes::page::download_page;
+use routes::session;
 
 mod handlers;
 mod utils;
@@ -28,11 +29,13 @@ pub use utils::logger::init as init_logging;
 struct AppState {
     config: Arc<Config>,
     downloads: Arc<Semaphore>,
+    sessions: Arc<session::Sessions>,
 }
 
 impl AppState {
     fn new(config: Config) -> Self {
         Self {
+            sessions: Arc::default(),
             downloads: Arc::new(Semaphore::new(config.max_concurrent_downloads)),
             config: Arc::new(config),
         }
@@ -41,13 +44,23 @@ impl AppState {
 
 fn router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(download_page))
-        .route("/health", get(health_check))
         .route(
             "/download",
             post(download_handler).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route("/files/{video_id}/{filename}", get(serve_file))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            session::protect,
+        ))
+        .route("/", get(download_page))
+        .route("/health", get(health_check))
+        .route(
+            "/session",
+            get(session::status)
+                .post(session::sign_in)
+                .delete(session::sign_out),
+        )
         .layer(axum::middleware::from_fn(logger::log_requests))
         .with_state(state)
 }
