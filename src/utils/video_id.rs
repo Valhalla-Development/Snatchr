@@ -83,9 +83,106 @@ pub fn extract_cache_id(input: &str) -> Option<String> {
     }
 }
 
+/// Keep numeric IDs from different providers separate. Generic extractors
+/// often report only a basename (e.g. "video.mp4"), so their key covers
+/// the entire URL without writing signed URLs or query strings to disk.
+pub(crate) struct CacheKey {
+    pub id: String,
+    pub legacy: Option<String>,
+}
+
+impl CacheKey {
+    pub fn for_url(url: &str) -> Option<Self> {
+        let parsed = Url::parse(url).ok()?;
+        let provider = provider_name(&parsed);
+        match provider {
+            Some(name) => Self::named(name, &extract_cache_id(url)?),
+            None => Some(Self::generic(&parsed)),
+        }
+    }
+
+    pub fn for_metadata(url: &str, id: &str) -> Option<Self> {
+        let parsed = Url::parse(url).ok()?;
+        match provider_name(&parsed) {
+            Some(name) => Self::named(name, id),
+            None => Some(Self::generic(&parsed)),
+        }
+    }
+
+    fn named(name: &str, id: &str) -> Option<Self> {
+        // Legacy IDs can never point at another provider's namespaced key.
+        if !slug(id) || id.len() > 200 {
+            return None;
+        }
+        Some(Self {
+            id: format!("{name}~{id}"),
+            legacy: (!id.eq_ignore_ascii_case("cache")).then(|| id.to_owned()),
+        })
+    }
+
+    fn generic(url: &Url) -> Self {
+        use sha2::{Digest, Sha256};
+        use std::fmt::Write;
+        let mut id = String::from("url~");
+        for byte in Sha256::digest(url.as_str().as_bytes()) {
+            write!(id, "{byte:02x}").expect("writing to a string");
+        }
+        Self { id, legacy: None }
+    }
+}
+
+fn provider_name(url: &Url) -> Option<&'static str> {
+    if url.port().is_some() {
+        return None;
+    }
+    let host = url.domain()?;
+    let name = match host.strip_prefix("www.").unwrap_or(host) {
+        "youtube.com"
+        | "m.youtube.com"
+        | "music.youtube.com"
+        | "youtube-nocookie.com"
+        | "youtu.be" => "youtube",
+        "tiktok.com" | "m.tiktok.com" | "vm.tiktok.com" | "vt.tiktok.com" => "tiktok",
+        "vimeo.com" | "player.vimeo.com" => "vimeo",
+        "instagram.com" => "instagram",
+        "x.com" | "twitter.com" | "mobile.twitter.com" => "twitter",
+        "twitch.tv" | "clips.twitch.tv" => "twitch",
+        "facebook.com" | "m.facebook.com" | "fb.watch" => "facebook",
+        "soundcloud.com" | "m.soundcloud.com" | "on.soundcloud.com" => "soundcloud",
+        "reddit.com" | "old.reddit.com" | "redd.it" | "v.redd.it" => "reddit",
+        _ => return None,
+    };
+    Some(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_ids_do_not_collide_and_aliases_share_cache() {
+        let vimeo = CacheKey::for_url("https://vimeo.com/123").unwrap();
+        let facebook = CacheKey::for_url("https://facebook.com/watch?v=123").unwrap();
+        let short = CacheKey::for_metadata("https://fb.watch/abc", "123").unwrap();
+        assert_ne!(vimeo.id, facebook.id);
+        assert_eq!(short.id, facebook.id);
+        assert_eq!(vimeo.legacy.as_deref(), Some("123"));
+        assert!(CacheKey::for_metadata("https://vimeo.com/123", "../other").is_none());
+        assert!(CacheKey::for_metadata("https://vimeo.com/123", "youtube~abc").is_none());
+    }
+
+    #[test]
+    fn generic_urls_never_claim_an_unqualified_id() {
+        let url = "https://media.example.org/a/file.mp4?q=abc";
+        let first = CacheKey::for_url(url).unwrap();
+        let second =
+            CacheKey::for_metadata("https://media.example.org/b/file.mp4", "file").unwrap();
+        assert_eq!(first.id, CacheKey::for_metadata(url, "file").unwrap().id);
+        assert_ne!(first.id, second.id);
+        assert!(first.legacy.is_none());
+        assert!(!first.id.contains("file.mp4"));
+        assert!(!first.id.contains("?"));
+    }
 
     #[test]
     fn extracts_youtube_variants() {

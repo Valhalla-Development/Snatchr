@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::utils::video_id::extract_cache_id;
+use crate::utils::video_id::CacheKey;
 use crate::utils::{is_incomplete_media_file, is_media_file};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -152,6 +152,12 @@ fn find_cached_media(download_dir: &Path, video_id: &str) -> Option<PathBuf> {
     None
 }
 
+/// Existing platform IDs remain readable while all new writes are scoped.
+fn lookup(download_dir: &Path, key: &CacheKey) -> Option<PathBuf> {
+    find_cached_media(download_dir, &key.id)
+        .or_else(|| find_cached_media(download_dir, key.legacy.as_deref()?))
+}
+
 /// Drops leftover in-progress downloads in a video cache directory.
 fn scrub_incomplete_downloads(cache_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(cache_dir) else {
@@ -212,18 +218,18 @@ pub fn download_video(
 
     // Fast path: parse the platform id from the URL and reuse a cached file
     // without initializing yt-dlp or fetching metadata.
-    if let Some(cache_id) = extract_cache_id(&url) {
-        if let Some(path) = find_cached_media(&download_dir, &cache_id) {
-            let duration = start.elapsed();
-            info!(
-                job = %job_id,
-                video = %cache_id,
-                path = %path.display(),
-                took = format_args!("{:.2}s", duration.as_secs_f64()),
-                "Cache hit, skipped metadata"
-            );
-            return Ok((path, duration));
-        }
+    if let Some(key) = CacheKey::for_url(&url)
+        && let Some(path) = lookup(&download_dir, &key)
+    {
+        let duration = start.elapsed();
+        info!(
+            job = %job_id,
+            video = %key.id,
+            path = %path.display(),
+            took = format_args!("{:.2}s", duration.as_secs_f64()),
+            "Cache hit, skipped metadata"
+        );
+        return Ok((path, duration));
     }
 
     let fetcher = init_yt_dlp().map_err(|e| {
@@ -245,9 +251,10 @@ pub fn download_video(
 
         // Fallback cache check using yt-dlp's canonical id (covers short links
         // and URL shapes we couldn't parse up front).
-        let video_id = &video.id;
+        let key = CacheKey::for_metadata(&url, &video.id).ok_or("Invalid source ID")?;
+        let video_id = &key.id;
         *cached_video_id.borrow_mut() = Some(video_id.clone());
-        if let Some(path) = find_cached_media(&download_dir, video_id) {
+        if let Some(path) = lookup(&download_dir, &key) {
             info!(
                 job = %job_id,
                 video = %video_id,
