@@ -23,7 +23,13 @@ pub(crate) fn is_incomplete_media_file(path: &std::path::Path) -> bool {
         && path
             .file_stem()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with('.') && name.ends_with(".tmp"))
+            .and_then(|name| name.strip_prefix('.')?.strip_suffix(".tmp"))
+            .and_then(|name| name.rsplit_once('.'))
+            .is_some_and(|(title, suffix)| {
+                !title.is_empty()
+                    && suffix.len() == 8
+                    && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+            })
 }
 
 use std::path::Path;
@@ -80,7 +86,7 @@ pub(crate) async fn touch_access(dir: &Path) {
     let marker = dir.join(".last_accessed");
     let result: std::io::Result<()> = async {
         match fs::symlink_metadata(&marker).await {
-            Ok(meta) if !meta.is_file() => return Ok(()),
+            Ok(meta) if !meta.is_file() => Ok(()),
             Ok(meta) => {
                 // Seeking can issue many range requests in a single second.
                 if meta

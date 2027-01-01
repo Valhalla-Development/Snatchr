@@ -1,281 +1,178 @@
+//! Expire managed downloads without racing publication or touching other
+//! contents of a shared volume. Filesystem scans run on the blocking pool.
 use crate::config::Config;
-use crate::utils::{is_incomplete_media_file, is_media_file};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
-use tokio::time::interval;
+use crate::utils::{cache_lock, is_incomplete_media_file, is_public_media, is_safe_id};
+use std::{
+    fs, io,
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use tracing::{debug, error, info, warn};
+use uuid::Uuid;
 
-/*
- * Cleanup utility for removing old downloaded files.
- *
- * Scans the download directory and removes files older than the configured
- * cleanup_after_minutes setting. Uses job ID directories to track downloads.
- */
+fn clean_entry(dir: &Path, cutoff: SystemTime) -> io::Result<usize> {
+    let mut marker = None;
+    let mut published = Vec::new();
+    let mut stale = Vec::new();
+    let mut mixed = false;
+    let mut fresh = false;
 
-// Custom error type for cleanup operations
-#[derive(Debug)]
-pub enum CleanupError {
-    IoError(std::io::Error),
-    TimeError(std::time::SystemTimeError),
-    DirectoryNotFound,
-    InvalidConfiguration,
-}
+    for child in fs::read_dir(dir)? {
+        let path = child?.path();
+        let meta = fs::symlink_metadata(&path)?;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let expired = meta.modified()? < cutoff;
 
-impl std::fmt::Display for CleanupError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CleanupError::IoError(e) => write!(f, "IO error: {}", e),
-            CleanupError::TimeError(e) => write!(f, "Time error: {}", e),
-            CleanupError::DirectoryNotFound => {
-                write!(f, "Download directory not found or could not be created")
+        // Only this job-specific naming pattern identifies a staging directory.
+        // Never follow a symlink or recurse into an arbitrary user's directory.
+        let stage = meta.is_dir()
+            && name
+                .strip_prefix(".partial-")
+                .is_some_and(|suffix| Uuid::try_parse(suffix).is_ok());
+        if stage || (meta.is_file() && is_incomplete_media_file(&path)) {
+            if expired {
+                stale.push((path, stage));
+            } else {
+                fresh = true;
             }
-            CleanupError::InvalidConfiguration => write!(f, "Invalid cleanup configuration"),
-        }
-    }
-}
-
-impl std::error::Error for CleanupError {}
-
-impl From<std::io::Error> for CleanupError {
-    fn from(err: std::io::Error) -> Self {
-        CleanupError::IoError(err)
-    }
-}
-
-impl From<std::time::SystemTimeError> for CleanupError {
-    fn from(err: std::time::SystemTimeError) -> Self {
-        CleanupError::TimeError(err)
-    }
-}
-
-// Removes all files older than the configured cleanup time
-pub fn cleanup_old_files() -> Result<usize, CleanupError> {
-    let config = Config::from_env();
-
-    // Validate configuration
-    if config.cleanup_after_minutes == 0 {
-        return Err(CleanupError::InvalidConfiguration);
-    }
-
-    let download_dir = PathBuf::from(&config.download_dir);
-
-    if !download_dir.exists() {
-        // Try to create the directory if it doesn't exist
-        std::fs::create_dir_all(&download_dir).map_err(|_| CleanupError::DirectoryNotFound)?;
-    }
-
-    // Calculate cutoff time (files older than this will be removed)
-    let now = SystemTime::now();
-    let cutoff_duration = Duration::from_secs(config.cleanup_after_minutes * 60);
-    let cutoff_time = now
-        .checked_sub(cutoff_duration)
-        .ok_or(CleanupError::InvalidConfiguration)?;
-
-    let mut removed_count = 0;
-
-    // Read all entries in the download directory
-    let entries = fs::read_dir(&download_dir)?;
-
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                warn!(error = %e, "Unreadable directory entry, skipping");
-                continue;
-            }
-        };
-
-        let path = entry.path();
-
-        if path.is_dir() {
-            // Check if this is a video directory (video_id directory)
-            if is_video_directory(&path) {
-                removed_count += scrub_incomplete_in_dir(&path);
-                if remove_if_old(&path, cutoff_time).is_ok() {
-                    info!(path = %path.display(), "Removed expired download");
-                    removed_count += 1;
-                }
-            }
-        } else if path.is_file() {
-            // Remove temporary files immediately (don't check age)
-            if is_temporary_file(&path) {
-                match fs::remove_file(&path) {
-                    Ok(_) => {
-                        info!(path = %path.display(), "Removed temp file");
-                        removed_count += 1;
-                    }
-                    Err(e) => {
-                        error!(path = %path.display(), error = %e, "Failed to remove temp file");
-                    }
-                }
-            }
+        } else if meta.is_file() && name == ".last_accessed" && meta.len() == 0 {
+            marker = Some(path);
+            fresh |= !expired;
+        } else if meta.is_file() && is_public_media(&path) {
+            published.push(path);
+            fresh |= !expired;
+        } else {
+            mixed = true;
         }
     }
 
-    log_cleanup_result(removed_count);
-    Ok(removed_count)
-}
-
-// Removes a file or directory if it's older than the cutoff time
-fn remove_if_old(path: &Path, cutoff_time: SystemTime) -> Result<(), CleanupError> {
-    // For video directories, check the .last_accessed marker file
-    let access_marker = path.join(".last_accessed");
-    let access_time = if access_marker.exists() {
-        // Use the modification time of the access marker
-        fs::metadata(&access_marker)?.modified()?
-    } else {
-        // Fall back to directory creation time for directories without access markers
-        fs::metadata(path)?.modified()?
-    };
-
-    // Remove if file is older than cutoff time
-    if access_time < cutoff_time {
-        if path.is_dir() {
+    let mut removed = 0;
+    for (path, stage) in stale {
+        if stage {
             fs::remove_dir_all(path)?;
         } else {
             fs::remove_file(path)?;
         }
-        Ok(())
-    } else {
-        Err(CleanupError::IoError(std::io::Error::other(
-            "File is not old enough for removal",
-        )))
+        removed += 1;
     }
-}
 
-// Checks if a file is a temporary file that should be removed immediately
-fn is_temporary_file(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-
-    name.starts_with("temp_audio")
-        || name.starts_with("temp_video")
-        || name.ends_with(".tmp")
-        || name.ends_with(".temp")
-        // In-progress video and audio downloads are hidden until publication.
-        || is_incomplete_media_file(path)
-}
-
-/// Removes orphaned in-progress downloads inside a video cache directory.
-fn scrub_incomplete_in_dir(dir: &Path) -> usize {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() && is_temporary_file(&path) {
-            match fs::remove_file(&path) {
-                Ok(_) => {
-                    info!(path = %path.display(), "Removed incomplete download");
-                    removed += 1;
-                }
-                Err(e) => {
-                    error!(path = %path.display(), error = %e, "Failed to remove incomplete download");
-                }
+    // Legacy downloads acquire a marker on first reuse. A directory containing
+    // media alone is indistinguishable from a user's personal media folder.
+    if !mixed && !fresh {
+        if let Some(marker) = marker {
+            for path in published {
+                fs::remove_file(path)?;
+            }
+            fs::remove_file(marker)?;
+            removed += 1;
+        }
+        if removed > 0 {
+            // A file added after the scan prevents removal instead of being lost.
+            if let Err(error) = fs::remove_dir(dir)
+                && error.kind() != io::ErrorKind::DirectoryNotEmpty
+            {
+                return Err(error);
             }
         }
     }
-    removed
+    Ok(removed)
 }
 
-/// True when a directory looks like one of ours: published media, an access
-/// marker, and/or an in-progress temp download. Skips unrelated folders that
-/// happen to sit under DOWNLOAD_DIR (the old "anything except cache/" rule).
-fn is_video_directory(path: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(path) else {
-        return false;
-    };
-
-    for entry in entries.flatten() {
-        let child = entry.path();
-        if !child.is_file() {
-            continue;
-        }
-        let Some(name) = child.file_name().and_then(|n| n.to_str()) else {
+fn cleanup_old_files(root: &Path, cutoff: SystemTime) -> io::Result<usize> {
+    let mut removed = 0;
+    for entry in fs::read_dir(root)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                warn!(%error, "Unreadable directory entry, skipping");
+                continue;
+            }
+        };
+        let Ok(id) = entry.file_name().into_string() else {
             continue;
         };
-
-        if name == ".last_accessed" {
-            return true;
+        if !is_safe_id(&id) {
+            continue;
         }
-        if is_incomplete_media_file(&child) {
-            return true;
+        let Ok(_guard) = cache_lock(&id).try_lock() else {
+            continue;
+        };
+        let path = entry.path();
+        if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+            continue;
         }
-        // Published video or audio cache entry, excluding hidden partial files.
-        if is_media_file(&child) && !name.starts_with('.') {
-            return true;
+        match clean_entry(&path, cutoff) {
+            Ok(0) => {}
+            Ok(count) => {
+                info!(path = %path.display(), count, "Removed expired downloads");
+                removed += count;
+            }
+            Err(error) => warn!(%error, "Could not clean a download directory"),
         }
     }
-    false
+    Ok(removed)
 }
 
-// Logs the cleanup result with appropriate message
-fn log_cleanup_result(removed_count: usize) {
-    if removed_count > 0 {
-        info!(removed = removed_count, "Cleanup pass finished");
-    } else {
-        debug!("Cleanup pass finished, nothing to remove");
-    }
-}
-
-// Runs cleanup in a background task with periodic execution
-pub async fn start_cleanup_scheduler() {
-    let config = Config::from_env();
-
-    // Validate configuration
+pub async fn start_cleanup_scheduler(config: Arc<Config>) {
     if config.cleanup_after_minutes == 0 {
-        error!("cleanup_after_minutes cannot be 0, scheduler disabled");
+        info!("Automatic cleanup disabled");
         return;
     }
-
-    // Check more often than the expiry window so files don't linger up to
-    // another full TTL after they become eligible. Floor at 1 minute.
-    let check_every_minutes = (config.cleanup_after_minutes / 4).max(1);
-    let cleanup_interval = Duration::from_secs(check_every_minutes * 60);
-    let mut interval_timer = interval(cleanup_interval);
-
+    let retention = Duration::from_secs(config.cleanup_after_minutes * 60);
+    // Run an immediate pass, then space passes from completion so slow disks
+    // never cause overlapping scans or catch-up bursts.
+    let check_every_minutes = (config.cleanup_after_minutes / 4).clamp(1, 24 * 60);
     info!(
         expire_after_min = config.cleanup_after_minutes,
         check_every_min = check_every_minutes,
         "Cleanup scheduler started"
     );
-
-    // Run initial cleanup
-    if let Err(e) = cleanup_old_files() {
-        error!(error = %e, "Initial cleanup failed");
-    }
-
-    // Wait for first interval, then start the loop
-    interval_timer.tick().await;
-
-    // Main cleanup loop
     loop {
-        interval_timer.tick().await;
-        debug!("Running scheduled cleanup");
-
-        if let Err(e) = cleanup_old_files() {
-            error!(error = %e, "Scheduled cleanup failed");
+        let config = config.clone();
+        if let Some(cutoff) = SystemTime::now().checked_sub(retention) {
+            match tokio::task::spawn_blocking(move || {
+                cleanup_old_files(Path::new(&config.download_dir), cutoff)
+            })
+            .await
+            {
+                Ok(Ok(0)) => debug!("Cleanup pass finished, nothing to remove"),
+                Ok(Ok(removed)) => info!(removed, "Cleanup pass finished"),
+                Ok(Err(error)) => error!(%error, "Scheduled cleanup failed"),
+                Err(error) => error!(%error, "Cleanup worker failed"),
+            }
         }
+        tokio::time::sleep(Duration::from_secs(check_every_minutes * 60)).await;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::UNIX_EPOCH;
-    use uuid::Uuid;
+    use std::{path::PathBuf, time::UNIX_EPOCH};
 
     struct TestDirectory(PathBuf);
 
     impl TestDirectory {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!("snatchr-test-{}", Uuid::new_v4()));
-            fs::create_dir_all(&path).expect("test directory should be created");
+            fs::create_dir(&path).unwrap();
             Self(path)
+        }
+
+        fn media(&self, name: &str) -> PathBuf {
+            let dir = self.0.join(name);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("track.m4a"), b"audio").unwrap();
+            fs::write(dir.join(".last_accessed"), b"").unwrap();
+            dir
+        }
+
+        fn expire(&self) -> usize {
+            cleanup_old_files(&self.0, SystemTime::now() + Duration::from_secs(60)).unwrap()
         }
     }
 
@@ -286,87 +183,87 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_temporary_download_files() {
-        assert!(is_temporary_file(&PathBuf::from("temp_audio-1.webm")));
-        assert!(is_temporary_file(&PathBuf::from("temp_video-1.mp4")));
-        assert!(is_temporary_file(&PathBuf::from("partial.tmp")));
-        assert!(is_temporary_file(&PathBuf::from("partial.temp")));
-        assert!(is_temporary_file(&PathBuf::from(
-            ".Some_Title.abcd1234.tmp.mp4"
-        )));
-        assert!(!is_temporary_file(&PathBuf::from("finished.mp4")));
-        assert!(is_temporary_file(&PathBuf::from(".Track.job12345.tmp.m4a")));
-        assert!(!is_temporary_file(&PathBuf::from("Track.m4a")));
-    }
-
-    #[test]
-    fn recognizes_video_directories_by_contents() {
-        let test_dir = TestDirectory::new();
-
-        let empty = test_dir.0.join("empty-folder");
-        fs::create_dir(&empty).unwrap();
-        assert!(!is_video_directory(&empty));
-
-        let unrelated = test_dir.0.join("notes");
-        fs::create_dir(&unrelated).unwrap();
-        fs::write(unrelated.join("readme.txt"), b"hi").unwrap();
-        assert!(!is_video_directory(&unrelated));
-
-        let with_mp4 = test_dir.0.join("video-id");
-        fs::create_dir(&with_mp4).unwrap();
-        fs::write(with_mp4.join("clip.mp4"), b"video").unwrap();
-        assert!(is_video_directory(&with_mp4));
-
-        let with_audio = test_dir.0.join("audio-id");
-        fs::create_dir(&with_audio).unwrap();
-        fs::write(with_audio.join("track.m4a"), b"audio").unwrap();
-        assert!(is_video_directory(&with_audio));
-
-        let with_marker = test_dir.0.join("accessed-id");
-        fs::create_dir(&with_marker).unwrap();
-        fs::write(with_marker.join(".last_accessed"), b"").unwrap();
-        assert!(is_video_directory(&with_marker));
-
-        let with_temp = test_dir.0.join("partial-id");
-        fs::create_dir(&with_temp).unwrap();
-        fs::write(with_temp.join(".clip.abcd1234.tmp.mp4"), vec![0_u8; 64]).unwrap();
-        assert!(is_video_directory(&with_temp));
-    }
-
-    #[test]
-    fn removes_directory_older_than_cutoff() {
-        let test_dir = TestDirectory::new();
-        let video_dir = test_dir.0.join("video-id");
-        fs::create_dir(&video_dir).expect("video directory should be created");
-        fs::write(video_dir.join("video.mp4"), b"video").expect("video file should be written");
-
-        let future_cutoff = SystemTime::now() + Duration::from_secs(60);
-        remove_if_old(&video_dir, future_cutoff).expect("old directory should be removed");
-
-        assert!(!video_dir.exists());
-    }
-
-    #[test]
-    fn keeps_directory_newer_than_cutoff() {
-        let test_dir = TestDirectory::new();
-        let video_dir = test_dir.0.join("video-id");
-        fs::create_dir(&video_dir).expect("video directory should be created");
-
-        let result = remove_if_old(&video_dir, UNIX_EPOCH);
-
-        assert!(result.is_err());
-        assert!(video_dir.exists());
-    }
-
-    #[test]
-    fn cleanup_errors_have_actionable_messages() {
+    fn fresh_and_active_entries_survive_and_expired_media_is_removed() {
+        let root = TestDirectory::new();
+        let id = Uuid::new_v4().to_string();
+        let dir = root.media(&id);
+        assert_eq!(cleanup_old_files(&root.0, UNIX_EPOCH).unwrap(), 0);
+        let guard = cache_lock(&id).blocking_lock();
+        assert_eq!(root.expire(), 0);
+        assert!(dir.join("track.m4a").is_file());
+        drop(guard);
         assert_eq!(
-            CleanupError::DirectoryNotFound.to_string(),
-            "Download directory not found or could not be created"
+            clean_entry(&dir, SystemTime::now() + Duration::from_secs(60)).unwrap(),
+            1
         );
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn protects_unmarked_mixed_and_reserved_directories_and_loose_files() {
+        let root = TestDirectory::new();
+        let reserved = root.media("cache");
+        let mixed = root.media("my-media");
+        fs::write(mixed.join("notes.txt"), b"notes").unwrap();
+        let personal = root.media("personal");
+        fs::remove_file(personal.join(".last_accessed")).unwrap();
+        fs::write(root.0.join("unrelated.tmp"), b"work").unwrap();
+        assert_eq!(root.expire(), 0);
+        for dir in [mixed, reserved, personal] {
+            assert!(dir.join("track.m4a").is_file());
+        }
+        assert!(root.0.join("unrelated.tmp").is_file());
+    }
+
+    #[test]
+    fn recognizes_stale_partial_files_and_job_directories_only() {
+        let root = TestDirectory::new();
+        let dir = root.0.join(Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let stage = dir.join(format!(".partial-{}", Uuid::new_v4()));
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("media.mp4.part"), b"partial").unwrap();
+        let temp = dir.join(".clip.12345678.tmp.mp4");
+        fs::write(&temp, b"partial").unwrap();
+        let personal = dir.join(".family.tmp.mp4");
+        fs::write(&personal, b"preserve").unwrap();
+        let other = dir.join(".partial-not-a-job");
+        fs::create_dir(&other).unwrap();
+        assert_eq!(cleanup_old_files(&root.0, UNIX_EPOCH).unwrap(), 0);
         assert_eq!(
-            CleanupError::InvalidConfiguration.to_string(),
-            "Invalid cleanup configuration"
+            clean_entry(&dir, SystemTime::now() + Duration::from_secs(60)).unwrap(),
+            2
         );
+        assert!(!stage.exists() && !temp.exists());
+        assert!(other.exists() && personal.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_symlinks_at_both_levels() {
+        use std::os::unix::fs::symlink;
+        let root = TestDirectory::new();
+        let outside = TestDirectory::new();
+        let target = outside.media("video");
+        fs::write(target.join(".clip.abcdef01.tmp.mp4"), b"preserve").unwrap();
+        symlink(&target, root.0.join("link")).unwrap();
+        let dir = root.media("local");
+        symlink(&target, dir.join(format!(".partial-{}", Uuid::new_v4()))).unwrap();
+        assert_eq!(root.expire(), 0);
+        assert!(target.join(".clip.abcdef01.tmp.mp4").is_file());
+        assert!(dir.join("track.m4a").is_file());
+    }
+
+    #[tokio::test]
+    async fn zero_retention_stops_scheduler_without_a_scan() {
+        let root = TestDirectory::new();
+        let dir = root.media("local");
+        let config = Config {
+            download_dir: root.0.display().to_string(),
+            cleanup_after_minutes: 0,
+            ..Config::default()
+        };
+        start_cleanup_scheduler(Arc::new(config)).await;
+        assert!(dir.exists());
     }
 }

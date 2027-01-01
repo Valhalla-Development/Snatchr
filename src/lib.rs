@@ -82,7 +82,7 @@ pub async fn run_server() {
     // Print the styled startup banner only after the server is ready.
     logger::print_banner(&config);
     let state = AppState::new(config);
-    let cleanup = tokio::spawn(start_cleanup_scheduler());
+    let cleanup = tokio::spawn(start_cleanup_scheduler(state.config.clone()));
     let updater = state
         .config
         .ytdlp_auto_update
