@@ -1,0 +1,7 @@
+# Only application sources and the locked manifest belong in the build context.
+*
+!Cargo.toml
+!Cargo.lock
+!src/
+!src/**
+**/.env*

@@ -1,80 +1,42 @@
-# syntax=docker/dockerfile:1.7
-#
-# Build + runtime on Debian Trixie so glibc matches:
-# - the Rust toolchain default (rust:*-slim)
-# - ffmpeg/yt-dlp binaries auto-downloaded into libs/
-#
-# cargo-chef stages keep dependency rebuilds cheap; BuildKit cache mounts
-# speed up registry/git/target reuse on CI.
-
-# --- chef: toolchain + build deps (cached unless this stage changes) ---
-FROM rust:1.93-slim AS chef
-
+# syntax=docker/dockerfile:1
+# Keep the builder and runtime on Trixie for compatible glibc versions.
+FROM rust:1.97-slim-trixie AS dependencies
 WORKDIR /app
 
-# git is required for Cargo git dependencies (yt-dlp fork)
-RUN apt-get update && apt-get install -y \
-    pkg-config \
-    libssl-dev \
-    git \
-    ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && cargo install cargo-chef --locked
+# Git is needed for the pinned yt-dlp fork. xz2 links against liblzma.
+RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
+    apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates git liblzma-dev pkg-config
 
-# --- planner: compute dependency recipe ---
-FROM chef AS planner
-
-# Snatchr is a library crate with a binary — both stubs are required
+# Keep compiled dependencies in a regular layer so the registry and CI
+# cache exporters can reuse them even on machines with empty cache mounts.
+# Remove just the two stubs' artifacts before copying the actual sources.
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src \
-    && echo "fn main() {}" > src/main.rs \
-    && echo "" > src/lib.rs
-RUN cargo chef prepare --recipe-path recipe.json
+    && echo 'fn main() {}' > src/main.rs \
+    && touch src/lib.rs \
+    && cargo build --release --locked --bin snatchr \
+    && cargo clean --release --package snatchr
 
-# --- builder: cook deps, then compile the real app ---
-FROM chef AS builder
-
-COPY --from=planner /app/recipe.json recipe.json
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    cargo chef cook --release --recipe-path recipe.json
-
-COPY Cargo.toml Cargo.lock ./
+FROM dependencies AS builder
 COPY src/ ./src/
-# Cache mount for target/ — copy the binary out so the next stage can use it
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/app/target \
-    cargo build --release --bin snatchr \
-    && cp /app/target/release/snatchr /app/snatchr
+RUN --network=none cargo build --release --frozen --bin snatchr
 
-# --- runtime: same distro/glibc as the builder (Trixie) ---
 FROM debian:trixie-slim
-
-# Runtime deps for yt-dlp / networking / healthchecks
-RUN apt-get update && apt-get install -y \
-    ca-certificates \
-    zlib1g \
-    python3 \
-    python3-pip \
-    wget \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 
-# Copy only the binary from builder stage
-COPY --from=builder /app/snatchr .
+# Keep Python for user-provided yt-dlp scripts and wget for existing probes.
+# Pre-create writable directories for deployments running as UID 10001.
+RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
+    apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl liblzma5 python3 wget zlib1g \
+    && install -d -o 10001 -g 10001 /app/libs /app/downloads
 
-# Set the host to 0.0.0.0
-ENV HOST=0.0.0.0
-
-# Expose the port that the application will listen on
-EXPOSE ${PORT:-3000}
-
-# Run the application
+COPY --from=builder /app/target/release/snatchr .
+ENV HOST=0.0.0.0 DOCKER_ENV=true
+EXPOSE 3000
 CMD ["./snatchr"]
 
-# Healthcheck to verify the app is running
+# Expand PORT at runtime. Probes should never leave the container via a proxy.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:${PORT:-3000}/health || exit 1
+    CMD wget --no-proxy --quiet --tries=1 --spider "http://127.0.0.1:${PORT:-3000}/health" || exit 1

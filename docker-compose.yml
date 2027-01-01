@@ -1,44 +1,44 @@
 services:
   snatchr:
-    container_name: snatchr
-    environment:
-      # Docker detection flag
-      - DOCKER_ENV=true
-      # Port for the application server (internal)
-      - PORT=3000
-      # Host address for the server (e.g., 127.0.0.1 for localhost)
-      - HOST=0.0.0.0
-      # Optional external URL to use
-      - EXTERNAL_URL=
-      # Only used if EXTERNAL_URL is blank
-      - USE_HTTPS=
-      # Enable web UI
-      - ENABLE_WEB_UI=true
-      # Directory where downloaded files will be saved
-      - DOWNLOAD_DIR=./downloads
-      # Automatically delete downloads after this many minutes (set to 0 to disable)
-      - CLEANUP_AFTER_MINUTES=120
-      # Maximum number of downloads allowed at the same time
-      - MAX_CONCURRENT_DOWNLOADS=5
-      # Timeout for a single download (in seconds)
-      - TIMEOUT_SECONDS=600
-      # Video quality preference https://docs.rs/yt-dlp/latest/yt_dlp/index.html#-video-quality-options
-      - VIDEO_QUALITY=Best
-      # Video codec preference https://docs.rs/yt-dlp/latest/yt_dlp/index.html#-video-codecs
-      - VIDEO_CODEC=VP9
-      # Audio quality preference https://docs.rs/yt-dlp/latest/yt_dlp/index.html#-audio-quality-options
-      - AUDIO_QUALITY=Best
-      # Audio codec preference https://docs.rs/yt-dlp/latest/yt_dlp/index.html#-audio-codecs
-      - AUDIO_CODEC=Opus
     image: ghcr.io/valhalla-development/snatchr:latest
-    ports:
-      - "3000:${PORT:-3000}"
+    container_name: snatchr
+    init: true
     restart: unless-stopped
+    stop_grace_period: 45s
+    security_opt:
+      - no-new-privileges:true
+    # To run without root, ensure the downloads bind mount is writable by
+    # UID 10001 and uncomment this line. Existing mounts keep their ownership.
+    # user: "10001:10001"
+    environment:
+      DOCKER_ENV: "true"
+      # Keep the listener reachable from Docker's port forward. To limit access
+      # to the host, set SNATCHR_BIND_ADDRESS=127.0.0.1 in the host environment.
+      HOST: "0.0.0.0"
+      PORT: "${PORT:-3000}"
+      EXTERNAL_URL: "${EXTERNAL_URL:-}"
+      USE_HTTPS: "${USE_HTTPS:-false}"
+      ENABLE_WEB_UI: "${ENABLE_WEB_UI:-true}"
+      # Supply the token through the environment, never as a build argument.
+      SNATCHR_API_TOKEN: "${SNATCHR_API_TOKEN:-}"
+      ALLOW_PRIVATE_NETWORKS: "${ALLOW_PRIVATE_NETWORKS:-false}"
+      YTDLP_AUTO_UPDATE: "${YTDLP_AUTO_UPDATE:-true}"
+      DOWNLOAD_DIR: "./downloads"
+      # Set to 0 to disable automatic deletion.
+      CLEANUP_AFTER_MINUTES: "${CLEANUP_AFTER_MINUTES:-120}"
+      MAX_CONCURRENT_DOWNLOADS: "${MAX_CONCURRENT_DOWNLOADS:-5}"
+      TIMEOUT_SECONDS: "${TIMEOUT_SECONDS:-600}"
+      VIDEO_QUALITY: "${VIDEO_QUALITY:-Best}"
+      VIDEO_CODEC: "${VIDEO_CODEC:-VP9}"
+      AUDIO_QUALITY: "${AUDIO_QUALITY:-Best}"
+      AUDIO_CODEC: "${AUDIO_CODEC:-Opus}"
+    ports:
+      - "${SNATCHR_BIND_ADDRESS:+${SNATCHR_BIND_ADDRESS}:}${PORT:-3000}:${PORT:-3000}"
     volumes:
       - ./downloads:/app/downloads
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
+      test: ["CMD-SHELL", "wget --no-proxy --quiet --tries=1 --spider http://127.0.0.1:$${PORT:-3000}/health"]
       interval: 30s
-      timeout: 10s
+      timeout: 5s
       retries: 3
       start_period: 40s
