@@ -148,11 +148,15 @@
             mask-composite: exclude;
             pointer-events: none;
         }
+        .field-header {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 6px; flex-wrap: wrap; margin-bottom: 10px;
+        }
         .field-label {
-            display: block; margin-bottom: 10px;
             font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
             color: var(--muted);
         }
+        .field-hint { font-size: 12px; color: var(--muted); }
         .input-wrap {
             position: relative; display: flex; align-items: center;
             border-radius: 16px; border: 1px solid var(--border);
@@ -174,13 +178,13 @@
             40%, 60% { transform: translateX(4px); }
         }
         .input-icon { flex: none; margin-left: 16px; width: 20px; height: 20px; color: var(--muted); }
-        .input-wrap input {
+        .input-wrap textarea {
             flex: 1; min-width: 0;
-            padding: 17px 14px;
+            padding: 15px 14px; resize: none;
             background: transparent; border: none; outline: none;
-            color: var(--text); font-size: 16px; font-family: inherit;
+            color: var(--text); font-size: 16px; font-family: inherit; line-height: 1.5;
         }
-        .input-wrap input::placeholder { color: rgba(235, 235, 245, 0.58); }
+        .input-wrap textarea::placeholder { color: rgba(235, 235, 245, 0.58); }
         .paste-btn {
             flex: none; margin-right: 8px;
             display: grid; place-items: center;
@@ -269,7 +273,8 @@
             transition: opacity 0.3s ease;
         }
         .loader-quip.fade { opacity: 0; }
-        .loader-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+        .loader-note { margin-top: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; max-width: 100%; }
+        .loader-quip, .loader-note { text-align: center; }
         .loader-elapsed {
             margin-top: 14px; padding: 5px 13px; border-radius: 999px;
             font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--muted);
@@ -496,7 +501,7 @@
         .btn-ghost:hover { background: rgba(255, 255, 255, 0.12); }
         .notice {
             color: #fecdd3; padding: 14px 16px; margin-top: 14px;
-            font-size: 14px; line-height: 1.5; overflow-wrap: anywhere;
+            font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line;
             border: 1px solid rgba(251, 113, 133, 0.3);
             background: rgba(251, 113, 133, 0.07); border-radius: 12px;
         }
@@ -570,12 +575,15 @@
         <section class="card">
             <noscript>Enable JavaScript to use the download form.</noscript>
             <form id="downloadForm" autocomplete="off" novalidate>
-                <label class="field-label" for="videoUrl">Video or audio URL</label>
+                <div class="field-header">
+                    <label class="field-label" for="videoUrl">Video or audio URL</label>
+                    <span class="field-hint" id="queueHint">Up to 10 links, one per line</span>
+                </div>
                 <div class="input-wrap">
                     <svg class="input-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244"/>
                     </svg>
-                    <input type="url" id="videoUrl" spellcheck="false" autocapitalize="off" placeholder="https://youtube.com/watch?v=…" required autofocus>
+                    <textarea rows="1" wrap="off" id="videoUrl" spellcheck="false" autocapitalize="off" placeholder="https://youtube.com/watch?v=…" aria-describedby="queueHint" required autofocus></textarea>
                     <button type="button" id="pasteBtn" class="paste-btn" title="Paste from clipboard" aria-label="Paste from clipboard">
                         <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
@@ -588,7 +596,7 @@
                         <svg fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z"/>
                         </svg>
-                        Snatch it
+                        <span id="submitText">Snatch it</span>
                     </span>
                 </button>
             </form>
@@ -630,7 +638,9 @@
                     <div class="hamster-glow"></div>
                 </div>
                 <div id="loaderQuip" class="loader-quip">Feeding the hamster…</div>
+                <p class="loader-note" id="queueProgress" role="status"></p>
                 <div id="loaderElapsed" class="loader-elapsed">0s</div>
+                <button class="text-btn" type="button" id="stopQueue" hidden>Stop after this file</button>
             </div>
 
             <!-- Result -->
@@ -647,7 +657,10 @@
                     </div>
                     <input class="manual-copy" id="manualCopy" aria-label="Copy link manually" readonly hidden>
                     <div id="preview" class="preview"></div>
-                    <p id="previewError" role="status" hidden>Preview unavailable. Try saving the file or submitting its source link again.</p>
+                    <div id="previewError" role="status" hidden>
+                        Preview unavailable. Save the file or fetch it again if the copy expired.
+                        <button type="button" id="restoreLink" class="text-btn">Restore source link</button>
+                    </div>
                 </div>
             </section>
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidVideoUrl, mediaLinks } from './download.js';
+import { isValidVideoUrl, mediaLinks, parseQueue, runQueue } from './download.js';
 
 test('accepts HTTP media links without credentials', () => {
     assert.equal(isValidVideoUrl('https://example.org/watch?v=test'), true);
@@ -35,4 +35,42 @@ test('rejects unexpected URLs and encoded separators in file paths', () => {
     ]) {
         assert.throws(() => mediaLinks(value, 'https://example.org/'));
     }
+});
+
+test('validates the whole batch and skips duplicates before the first request', () => {
+    assert.deepEqual(parseQueue(' https://one.org \r\n\nhttps://two.org\nhttps://one.org '), [
+        'https://one.org', 'https://two.org'
+    ]);
+    assert.throws(() => parseQueue('  \n'));
+    assert.throws(() => parseQueue('https://one.org\nfile:///invalid'));
+    const links = Array.from({ length: 11 }, (_, i) => 'https://one.org/' + i);
+    assert.throws(() => parseQueue(links.join('\n')));
+    assert.deepEqual(parseQueue(links.slice(1).join('\n')), links.slice(1));
+});
+
+test('a failed item does not stop later requests or retry successful links', async () => {
+    const urls = ['https://one.org', 'https://two.org', 'https://three.org'];
+    const requests = [];
+    const result = await runQueue(urls, async (url, index) => {
+        requests.push('start ' + index);
+        await Promise.resolve();
+        requests.push('finish ' + index);
+        if (index === 1) throw new Error('Unavailable');
+    }, new AbortController().signal);
+    assert.deepEqual(requests, ['start 0', 'finish 0', 'start 1', 'finish 1', 'start 2', 'finish 2']);
+    assert.deepEqual(result.remaining, [urls[1]]);
+    assert.deepEqual(result.errors, ['2. two.org · Unavailable']);
+});
+
+test('stopping a queue preserves failed and pending links without cancelling the current file', async () => {
+    const urls = ['https://one.org', 'https://two.org', 'https://three.org'];
+    const queue = new AbortController();
+    const requests = [];
+    const result = await runQueue(urls, async (url, index) => {
+        requests.push(url);
+        if (!index) throw new Error('Unavailable');
+        queue.abort();
+    }, queue.signal);
+    assert.deepEqual(requests, urls.slice(0, 2));
+    assert.deepEqual(result.remaining, [urls[0], urls[2]]);
 });
