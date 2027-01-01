@@ -159,7 +159,7 @@ async fn reserve(
 /// suffix. Truncate at character boundaries even for long Unicode titles.
 fn clean_title(title: &str) -> String {
     let mut stem = String::new();
-    for c in sanitize_filename::sanitize(title).chars() {
+    for c in title.chars() {
         if stem.len() + c.len_utf8() > 180 {
             break;
         }
@@ -663,6 +663,8 @@ mod tests {
     fn normalizes_long_titles_without_breaking_unicode_or_creating_device_names() {
         assert_eq!(clean_title(" .. "), "video");
         assert_eq!(clean_title("CON"), "video");
+        assert_eq!(clean_title("../A:B?*<>/C\\D"), "ABCD");
+        assert_eq!(clean_title("... | /🌀"), "video");
         assert_eq!(clean_title(" A - b___c "), "A_b_c");
         let title = clean_title(&"東京".repeat(70));
         assert!(title.len() <= 180);
