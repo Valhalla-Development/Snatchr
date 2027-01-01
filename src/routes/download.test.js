@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidVideoUrl, mediaLinks, parseQueue, runQueue } from './download.js';
+import { isValidVideoUrl, mediaLinks, parseQueue, runQueue, sessionRequest } from './download.js';
 
 test('accepts HTTP media links without credentials', () => {
     assert.equal(isValidVideoUrl('https://example.org/watch?v=test'), true);
@@ -73,4 +73,19 @@ test('stopping a queue preserves failed and pending links without cancelling the
     }, queue.signal);
     assert.deepEqual(requests, urls.slice(0, 2));
     assert.deepEqual(result.remaining, [urls[0], urls[2]]);
+});
+
+test('only sign-in sends the token and never redirects it or adds it to a URL', () => {
+    const page = 'https://example.org/snatchr/?tab=downloads';
+    const credential = crypto.randomUUID();
+    for (const method of ['GET', 'POST', 'DELETE']) {
+        const request = sessionRequest(page, method, credential);
+        assert.equal(request.method, method);
+        assert.equal(request.url, 'https://example.org/snatchr/session');
+        assert.equal(request.mode, 'same-origin');
+        assert.equal(request.redirect, 'error');
+        assert.equal(request.cache, 'no-store');
+        assert.equal(request.headers.has('authorization'), method === 'POST');
+        assert.equal(request.body, null);
+    }
 });

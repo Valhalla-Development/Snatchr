@@ -5,6 +5,18 @@ function localUrl(path, page = location.href) {
     return new URL(path, base);
 }
 
+// Only the sign-in request carries a credential. Files and subsequent downloads
+// use the server's HttpOnly cookie, including native media range requests.
+export function sessionRequest(page, method = 'GET', token) {
+    return new Request(localUrl('session', page), {
+        method,
+        mode: 'same-origin',
+        redirect: 'error',
+        cache: 'no-store',
+        headers: method === 'POST' ? { Authorization: 'Bearer ' + token } : {}
+    });
+}
+
 export function isValidVideoUrl(url) {
     if (!/^https?:\/\//i.test(url) || /[\s\\]/.test(url)) return false;
     try {
@@ -85,8 +97,105 @@ function init() {
     const preview = byId('preview');
     const history = [];
     const stop = byId('stopQueue');
+    const login = byId('signInForm');
+    const token = byId('token');
+    const signOut = byId('signOut');
+    const workspace = byId('workspace');
     let selected;
     let queue;
+    let activeRequest;
+
+    function updateSession({ required, authenticated }) {
+        signOut.hidden = !required || !authenticated;
+        login.hidden = !required || authenticated;
+        workspace.hidden = !login.hidden;
+        if (!login.hidden) {
+            byId('insecure').hidden = window.isSecureContext;
+            token.focus();
+        }
+    }
+
+    async function sessionStatus() {
+        const response = await fetch(sessionRequest(location.href));
+        if (!response.ok) throw new Error('Unable to read session.');
+        return response.json();
+    }
+
+    // A temporary status failure must not block a public server. A 401 from
+    // /download also prompts for a new session, preserving the pending links.
+    async function refreshSession() {
+        try {
+            const status = await sessionStatus();
+            if (login.hidden && !signOut.disabled && !submit.disabled) updateSession(status);
+        } catch {
+            // /download will enforce the session even if the status check failed.
+        }
+    }
+    refreshSession();
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) refreshSession();
+    });
+
+    login.addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = byId('signIn');
+        if (button.disabled) return;
+        const error = byId('sessionError');
+        token.readOnly = true;
+        button.disabled = true;
+        error.hidden = true;
+        try {
+            const request = sessionRequest(location.href, 'POST', token.value.trim());
+            token.value = '';
+            const response = await fetch(request);
+            if (response.status === 401) {
+                error.textContent = 'Invalid token. Check it and try again.';
+                error.hidden = false;
+                token.focus();
+                return;
+            }
+            if (response.status !== 204) throw new Error('Unable to sign in.');
+            const status = await sessionStatus();
+            updateSession(status);
+            if (!login.hidden) {
+                error.textContent = 'Session unavailable. Allow site cookies and check the server URL.';
+                error.hidden = false;
+                return;
+            }
+            if (selected && !byId('previewError').hidden) showResult(selected);
+            else input.focus();
+        } catch {
+            error.textContent = 'Could not sign in. Check your connection and try again.';
+            error.hidden = false;
+            token.focus();
+        } finally {
+            token.value = '';
+            token.readOnly = false;
+            button.disabled = false;
+        }
+    });
+
+    signOut.addEventListener('click', async () => {
+        signOut.disabled = true;
+        queue?.abort();
+        activeRequest?.abort();
+        try {
+            const response = await fetch(sessionRequest(location.href, 'DELETE'));
+            if (!response.ok) throw new Error('Unable to sign out.');
+            queue = undefined;
+            setBusy(false);
+            clearResult();
+            setLinks('');
+            history.length = 0;
+            renderHistory();
+            showNotice('');
+            updateSession({ required: true, authenticated: false });
+        } catch {
+            showNotice('Could not sign out. Check your connection and try again.');
+        } finally {
+            signOut.disabled = false;
+        }
+    });
 
     // Check on return to the tab instead of polling a hidden page.
     let checking = false;
@@ -117,7 +226,7 @@ function init() {
         if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey
             && !event.target.matches('input, textarea, [contenteditable]')) {
             event.preventDefault();
-            input.focus();
+            (login.hidden ? input : token).focus();
         }
     });
 
@@ -201,7 +310,7 @@ function init() {
     card.addEventListener('dragover', event => event.preventDefault());
     card.addEventListener('drop', event => {
         event.preventDefault();
-        if (submit.disabled) return;
+        if (submit.disabled || workspace.hidden) return;
         const list = event.dataTransfer.getData('text/uri-list');
         const links = list ? list.split('\n').filter(line => !line.startsWith('#')).join('\n')
                            : event.dataTransfer.getData('text/plain');
@@ -297,6 +406,8 @@ function init() {
         }
         selected = undefined;
         result.hidden = true;
+        byId('fileName').textContent = '';
+        byId('downloadFile').removeAttribute('href');
         byId('manualCopy').hidden = true;
         byId('manualCopy').value = '';
         byId('copyLabel').textContent = 'Copy link';
@@ -315,7 +426,9 @@ function init() {
         media.playsInline = true;
         media.preload = 'metadata';
         media.addEventListener('error', () => {
-            if (preview.contains(media)) byId('previewError').hidden = false;
+            if (!preview.contains(media)) return;
+            byId('previewError').hidden = false;
+            if (!signOut.hidden) refreshSession();
         });
         media.src = item.file + '?stream=true';
         preview.append(media);
@@ -348,11 +461,19 @@ function init() {
     }
 
     async function download(url) {
+        activeRequest = new AbortController();
         const response = await fetch(localUrl('download'), {
             method: 'POST',
+            signal: activeRequest.signal,
+            mode: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ url })
         });
+        if (response.status === 401) {
+            queue.abort();
+            updateSession({ required: true, authenticated: false });
+            throw new Error('Submit your link again to resume.');
+        }
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.success || !data.file_url) {
             throw new Error(data?.error || 'The download failed. Check the link and try again.');
@@ -363,7 +484,7 @@ function init() {
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (submit.disabled) return;
+        if (submit.disabled || workspace.hidden || signOut.disabled) return;
         let urls;
         try {
             urls = parseQueue(input.value);
@@ -376,28 +497,36 @@ function init() {
             return;
         }
 
-        queue = new AbortController();
+        const current = new AbortController();
+        queue = current;
         setBusy(true);
         try {
             const { remaining, errors } = await runQueue(urls, async (url, index) => {
                 stop.hidden = index + 1 === urls.length;
                 byId('queueProgress').textContent = (index + 1) + ' of ' + urls.length + ' · ' + new URL(url).hostname;
                 const item = await download(url);
+                if (current !== queue) return;
                 const duplicate = history.findIndex(previous => previous.file === item.file);
                 if (duplicate >= 0) history.splice(duplicate, 1);
                 history.unshift(item);
                 if (history.length > MAX_LINKS) history.pop();
                 renderHistory();
-            }, queue.signal);
+            }, current.signal);
+            if (current !== queue) return;
             setLinks(remaining.join('\n'));
             if (remaining.length && urls.length > 1) {
                 errors.push('Unfinished links are in the field above. Submit again to retry.');
             }
             showNotice(errors.join('\n'));
-            if (remaining.length < urls.length && !selected && history.length) showResult(history[0]);
-            if (remaining.length) input.focus();
+            if (!workspace.hidden) {
+                if (remaining.length < urls.length && !selected && history.length) showResult(history[0]);
+                if (remaining.length) input.focus();
+            }
         } finally {
-            setBusy(false);
+            if (current === queue) {
+                activeRequest = undefined;
+                setBusy(false);
+            }
         }
     });
 }

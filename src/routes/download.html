@@ -70,7 +70,7 @@
             flex: none;
             position: relative;
             z-index: 2;
-            display: flex; align-items: center; justify-content: space-between;
+            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
             animation: fadeDown 0.5s ease both;
         }
         .stage {
@@ -111,6 +111,9 @@
         @keyframes pulse { 50% { opacity: 0.4; } }
         .status-pill[data-state="checking"] .status-dot { background: var(--amber); box-shadow: 0 0 9px var(--amber); }
         .status-pill[data-state="offline"] .status-dot { background: var(--danger); box-shadow: 0 0 9px var(--danger); animation: none; }
+        .account { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+        .session-note { font-size: 14px; line-height: 1.55; color: var(--muted); margin-bottom: 16px; }
+        #insecure { color: var(--amber); }
 
         /* ============================ Hero ============================== */
         .hero { text-align: center; margin: 28px 0 28px; animation: rise 0.6s 0.08s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
@@ -178,7 +181,7 @@
             40%, 60% { transform: translateX(4px); }
         }
         .input-icon { flex: none; margin-left: 16px; width: 20px; height: 20px; color: var(--muted); }
-        .input-wrap textarea {
+        .input-wrap :is(textarea, input) {
             flex: 1; min-width: 0;
             padding: 15px 14px; resize: none;
             background: transparent; border: none; outline: none;
@@ -563,7 +566,10 @@
                 <div class="brand-mark">🎬</div>
                 <div class="brand-name">SNATCHR</div>
             </div>
-            <div class="status-pill" id="statusPill" role="status" data-state="checking"><span class="status-dot"></span><span id="statusText">checking</span></div>
+            <div class="account">
+                <button type="button" id="signOut" class="text-btn" hidden>Sign out</button>
+                <div class="status-pill" id="statusPill" role="status" data-state="checking"><span class="status-dot"></span><span id="statusText">checking</span></div>
+            </div>
         </header>
 
         <div class="stage">
@@ -574,6 +580,20 @@
 
         <section class="card">
             <noscript>Enable JavaScript to use the download form.</noscript>
+            <form id="signInForm" autocomplete="off" hidden>
+                <p class="session-note">This server requires an API token to download and preview files.</p>
+                <p class="session-note" id="insecure" hidden>Use HTTPS or localhost to protect your token in transit.</p>
+                <div class="field-header">
+                    <label class="field-label" for="token">API token</label>
+                </div>
+                <div class="input-wrap">
+                    <input type="password" id="token" autocomplete="off" required>
+                </div>
+                <button type="submit" class="cta" id="signIn">Sign in</button>
+                <p id="sessionError" role="alert" class="notice" hidden></p>
+            </form>
+
+            <div id="workspace">
             <form id="downloadForm" autocomplete="off" novalidate>
                 <div class="field-header">
                     <label class="field-label" for="videoUrl">Video or audio URL</label>
@@ -680,6 +700,7 @@
                     <a class="history-dl" download><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></a>
                 </div>
             </template>
+            </div>
         </section>
         </div>
     </main>
