@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidVideoUrl, mediaLinks, parseQueue, runQueue, sessionRequest, startDownload } from './download.js';
+import { isValidVideoUrl, mediaLinks, parseQueue, queueSummary, runQueue, sessionRequest, startDownload } from './download.js';
 
 test('accepts HTTP media links without credentials', () => {
     assert.equal(isValidVideoUrl('https://example.org/watch?v=test'), true);
@@ -169,4 +169,23 @@ test('a completed async job returns the original download result', async () => {
         return options.method === 'POST' ? accepted() : Response.json(completed);
     }, immediate);
     assert.deepEqual(await (await task.result).json(), completed);
+});
+
+test('link counter, duplicate hints and limits match the submitted queue', () => {
+    const link = 'https://example.org/first';
+    assert.equal(queueSummary(' \n ').count, 0);
+    const lines = [link, '  ' + link, '', 'https://example.org/second'].join('\r\n');
+    assert.deepEqual(queueSummary(lines), { count: 2, tip: '1 duplicate skipped', overLimit: false });
+    assert.equal(queueSummary(lines).count, parseQueue(lines).length);
+    const batch = Array.from({ length: 10 }, (_, i) => 'https://example.org/' + i).join('\n');
+    assert.equal(queueSummary(batch).overLimit, false);
+    assert.deepEqual(queueSummary(batch + '\n' + link), {
+        count: 11, tip: 'Remove 1 link to continue', overLimit: true
+    });
+});
+
+test('validation reports the physical line without echoing the link', () => {
+    const text = '\nhttps://example.org/first\r\n \r\nhttps://example.org/first\nfile:///private';
+    assert.throws(() => parseQueue(text), error => error.message.includes('line 5.') && !error.message.includes('private'));
+    assert.throws(() => parseQueue('\n  '), /Paste a video or audio link/);
 });

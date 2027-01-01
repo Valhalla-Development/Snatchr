@@ -27,6 +27,7 @@ fn page_template(html: &str) -> String {
 
 static DOWNLOAD: LazyLock<String> = LazyLock::new(|| {
     page_template(include_str!("download.html"))
+        .replace("/* DOWNLOAD_CSS */", include_str!("download.css"))
         .replace("/* SNATCHR_JS */", include_str!("download.js"))
 });
 static API_ONLY: LazyLock<String> = LazyLock::new(|| page_template(include_str!("api_only.html")));
@@ -67,6 +68,10 @@ mod tests {
         let disabled = body(render_page(false)).await;
 
         assert!(enabled.contains(r#"id="downloadForm""#));
+        assert!(enabled.contains(r#"class="mascot""#));
+        assert!(enabled.contains(r#"class="wheel-and-hamster""#));
+        assert!(enabled.contains("@keyframes hamster"));
+        assert!(enabled.contains(r#"<dialog id="helpDialog""#));
         assert!(disabled.contains(r#"class="mascot""#));
         assert!(disabled.contains("prefers-reduced-motion"));
         assert!(disabled.contains("POST /download"));

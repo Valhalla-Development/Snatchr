@@ -87,16 +87,35 @@ export function isValidVideoUrl(url) {
 
 const MAX_LINKS = 10;
 
-function uniqueLinks(text) {
+function linkLines(text) {
     const lines = text.split(/\r\n?|\n/).map(line => line.trim());
-    return [...new Set(lines.filter(Boolean))];
+    return lines.filter(Boolean);
+}
+
+function uniqueLinks(text) {
+    return [...new Set(linkLines(text))];
+}
+
+export function queueSummary(text, touch = false) {
+    const lines = linkLines(text);
+    const count = new Set(lines).size;
+    const duplicates = lines.length - count;
+    const excess = count - MAX_LINKS;
+    let tip = 'Up to 10 links, one per line';
+    if (excess > 0) tip = 'Remove ' + excess + (excess === 1 ? ' link' : ' links') + ' to continue';
+    else if (duplicates) tip = duplicates + (duplicates === 1 ? ' duplicate' : ' duplicates') + ' skipped';
+    else if (count && count < MAX_LINKS) tip = touch ? 'Paste again to add a link' : 'Shift + Enter adds a new line';
+    return { count, tip, overLimit: excess > 0 };
 }
 
 export function parseQueue(text) {
     const urls = uniqueLinks(text);
     if (urls.length > MAX_LINKS) throw new Error('Submit up to 10 links at a time.');
-    if (!urls.length || !urls.every(isValidVideoUrl)) {
-        throw new Error('Use one HTTP or HTTPS link per line, without credentials.');
+    if (!urls.length) throw new Error('Paste a video or audio link to get started.');
+    const invalid = urls.find(url => !isValidVideoUrl(url));
+    if (invalid) {
+        const index = text.split(/\r\n?|\n/).findIndex(line => line.trim() === invalid);
+        throw new Error('Check line ' + (index + 1) + '. Use an HTTP or HTTPS link without credentials.');
     }
     return urls;
 }
@@ -159,6 +178,7 @@ function init() {
     const token = byId('token');
     const signOut = byId('signOut');
     const workspace = byId('workspace');
+    const touch = matchMedia('(pointer: coarse)');
     let selected;
     let queue;
     let activeRequest;
@@ -169,7 +189,7 @@ function init() {
         workspace.hidden = !login.hidden;
         if (!login.hidden) {
             byId('insecure').hidden = window.isSecureContext;
-            token.focus();
+            if (!touch.matches) token.focus();
         }
     }
 
@@ -189,6 +209,8 @@ function init() {
             // /download will enforce the session even if the status check failed.
         }
     }
+    // Avoid opening the on-screen keyboard before a touch user taps the field.
+    if (!touch.matches && document.activeElement === document.body) input.focus({ preventScroll: true });
     refreshSession();
     window.addEventListener('pageshow', event => {
         if (event.persisted) refreshSession();
@@ -279,10 +301,24 @@ function init() {
     setInterval(checkHealth, 30000);
     document.addEventListener('visibilitychange', checkHealth);
 
-    // Press "/" anywhere outside a text field to jump to the URL field.
+    const guide = byId('helpDialog');
+    byId('helpBtn').addEventListener('click', () => guide.showModal());
+    byId('closeHelp').addEventListener('click', () => guide.close());
+    guide.addEventListener('click', event => {
+        if (event.target !== guide) return;
+        const rect = guide.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+            event.clientY < rect.top || event.clientY > rect.bottom) guide.close();
+    });
+
+    // Neither shortcut should consume characters in a link or a token.
     document.addEventListener('keydown', event => {
-        if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey
-            && !event.target.matches('input, textarea, [contenteditable]')) {
+        if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey
+            || guide.open || event.target.matches('input, textarea, [contenteditable]')) return;
+        if (event.key === '?') {
+            event.preventDefault();
+            guide.showModal();
+        } else if (event.key === '/') {
             event.preventDefault();
             (login.hidden ? input : token).focus();
         }
@@ -343,14 +379,29 @@ function init() {
 
     function updateInput() {
         input.rows = Math.min(input.value.split('\n').length, 5);
-        const count = uniqueLinks(input.value).length;
-        byId('submitText').textContent = count > 1 ? 'Snatch ' + count + ' links' : 'Snatch it';
+        const { count, tip, overLimit } = queueSummary(input.value, touch.matches);
+        byId('linkCount').textContent = count + ' / ' + MAX_LINKS;
+        if (byId('queueTip').textContent !== tip) byId('queueTip').textContent = tip;
+        form.classList.toggle('over-limit', overLimit);
+        byId('clearLinks').hidden = !input.value;
+        byId('pasteLabel').textContent = count ? 'Add link' : 'Paste';
+        paste.title = count ? 'Add links from clipboard' : 'Paste from clipboard';
+        paste.setAttribute('aria-label', paste.title);
+        byId('submitText').textContent = count > 1 && !overLimit ? 'Snatch ' + count + ' links' : 'Snatch it';
     }
+    updateInput();
 
     function setLinks(text) {
         input.value = text;
+        input.scrollLeft = 0;
         updateInput();
     }
+
+    byId('clearLinks').addEventListener('click', () => {
+        setLinks('');
+        showNotice('');
+        input.focus();
+    });
 
     input.addEventListener('input', () => {
         input.closest('.input-wrap').classList.remove('shake');
@@ -364,31 +415,43 @@ function init() {
         }
     });
 
+    function appendLinks(links) {
+        if (!links.trim()) return;
+        setLinks([input.value.trim(), links.trim()].filter(Boolean).join('\n'));
+        input.scrollTop = input.scrollHeight;
+        showNotice('');
+        input.focus();
+    }
+
     // Accept dragged links and plain text, never automatic submissions.
     const card = form.closest('.card');
-    card.addEventListener('dragover', event => event.preventDefault());
+    card.addEventListener('dragover', event => {
+        event.preventDefault();
+        if (!submit.disabled && !workspace.hidden) card.classList.add('is-dragging');
+    });
+    card.addEventListener('dragleave', event => {
+        if (!card.contains(event.relatedTarget)) card.classList.remove('is-dragging');
+    });
     card.addEventListener('drop', event => {
         event.preventDefault();
+        card.classList.remove('is-dragging');
         if (submit.disabled || workspace.hidden) return;
         const list = event.dataTransfer.getData('text/uri-list');
         const links = list ? list.split('\n').filter(line => !line.startsWith('#')).join('\n')
                            : event.dataTransfer.getData('text/plain');
-        if (links.trim()) {
-            setLinks([input.value.trim(), links.trim()].filter(Boolean).join('\n'));
-            showNotice('');
-            input.focus();
-        }
+        appendLinks(links);
     });
     paste.addEventListener('click', async () => {
         try {
             const text = await navigator.clipboard.readText();
             if (submit.disabled || workspace.hidden) return;
-            setLinks(text.trim());
-            showNotice('');
+            if (text.trim()) appendLinks(text);
+            else showNotice('The clipboard is empty. Copy a link and try again.');
         } catch {
+            if (submit.disabled || workspace.hidden) return;
             showNotice('Clipboard access is unavailable. Paste the link directly into the field.');
+            input.focus();
         }
-        input.focus();
     });
 
     byId('restoreLink').addEventListener('click', () => {
@@ -506,7 +569,7 @@ function init() {
 
     function setBusy(busy) {
         input.readOnly = busy;
-        byId('restoreLink').disabled = submit.disabled = paste.disabled = busy;
+        byId('clearLinks').disabled = byId('restoreLink').disabled = submit.disabled = paste.disabled = busy;
         form.setAttribute('aria-busy', String(busy));
         byId('busyLabel').hidden = loading.hidden = !busy;
         byId('idleLabel').hidden = busy;
