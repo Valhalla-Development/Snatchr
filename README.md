@@ -100,15 +100,19 @@ Snatchr uses the fork for its media models, format selection, direct HTTP transf
 
 Open [localhost:3000](http://localhost:3000) after starting the server. Use a reachable host name in your browser even if the server listens on `0.0.0.0`. The interface, scripts and styles ship inside the server binary.
 
-https://github.com/user-attachments/assets/77745296-b7db-4814-93c2-5002b0eabd56
+![Snatchr’s link box with the headphone hamster, server status and Quick guide](docs/web-interface.jpg)
 
-1. Paste or drop up to ten video or audio links, one per line. Press **Shift+Enter** for another line and **Enter** to submit.
-2. Snatchr skips duplicate links and processes the queue in order. **Stop after this file** leaves pending links in the field. Submit again to retry just the unfinished links.
-3. Preview the result, download the file or copy its link. Choose a recent item to play it again. If playback fails, use **Restore source link** to retry the download.
+1. Paste or drop up to ten video or audio links, one per line. Use the clipboard button to append more links. The counter ignores duplicates. Press **Shift+Enter** for another line and **Enter** to submit.
+2. Follow each file in the queue while the hamster runs. **Stop after this file** finishes the current download. **Cancel now** asks the server to cancel the active background job and stops the queue. Both leave unfinished links in the field for retry.
+3. Preview a result, download the file or copy its link. The preview shows duration and video dimensions when available. Choose a recent item to play it again. If playback fails, use **Restore source link** to retry the download.
+
+Open **Quick guide** for keyboard shortcuts. Outside a text field, press **/** to focus the input or **?** to open the guide. The hamster respects your device’s reduced motion setting.
 
 The last ten results and their source links stay in memory in the current tab. Reloading or signing out clears the list. Clearing history leaves files on the server. **Copy link** never includes credentials, so recipients still need access to protected servers.
 
 Set `ENABLE_WEB_UI=false` to replace the form with a short API reference. The HTTP endpoints continue to work.
+
+[Earlier web interface walkthrough](https://github.com/user-attachments/assets/77745296-b7db-4814-93c2-5002b0eabd56)
 
 ## 📱 iOS Shortcut (Beta)
 

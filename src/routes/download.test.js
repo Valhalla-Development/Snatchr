@@ -173,12 +173,13 @@ test('a completed async job returns the original download result', async () => {
 
 test('link counter, duplicate hints and limits match the submitted queue', () => {
     const link = 'https://example.org/first';
-    assert.equal(queueSummary(' \n ').count, 0);
+    assert.deepEqual(queueSummary(' \n '), { count: 0, tip: 'Up to 10 links', overLimit: false });
+    assert.deepEqual(queueSummary(link), { count: 1, tip: 'Up to 10 links', overLimit: false });
     const lines = [link, '  ' + link, '', 'https://example.org/second'].join('\r\n');
     assert.deepEqual(queueSummary(lines), { count: 2, tip: '1 duplicate skipped', overLimit: false });
     assert.equal(queueSummary(lines).count, parseQueue(lines).length);
     const batch = Array.from({ length: 10 }, (_, i) => 'https://example.org/' + i).join('\n');
-    assert.equal(queueSummary(batch).overLimit, false);
+    assert.deepEqual(queueSummary(batch), { count: 10, tip: 'Up to 10 links', overLimit: false });
     assert.deepEqual(queueSummary(batch + '\n' + link), {
         count: 11, tip: 'Remove 1 link to continue', overLimit: true
     });

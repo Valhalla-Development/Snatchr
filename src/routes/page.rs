@@ -68,6 +68,10 @@ mod tests {
         let disabled = body(render_page(false)).await;
 
         assert!(enabled.contains(r#"id="downloadForm""#));
+        assert!(enabled.contains(r#"<h1 class="sr-only">Snatchr</h1>"#));
+        assert!(enabled.contains(r#"id="queueTip" role="status">Up to 10 links</span>"#));
+        assert!(!enabled.contains("Stupidly fast."));
+        assert!(!enabled.contains("Up to 10 links, one per line"));
         assert!(enabled.contains(r#"class="mascot""#));
         assert!(enabled.contains(r#"class="wheel-and-hamster""#));
         assert!(enabled.contains("@keyframes hamster"));

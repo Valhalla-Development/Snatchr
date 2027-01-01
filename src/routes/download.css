@@ -76,6 +76,10 @@ h2 { font-size: 1.375rem; letter-spacing: -.02em; }
 .sign-in-row .input-wrap { flex: 1; }
 #token { min-height: 54px; }
 
+/* Keep the mascot centered without a visible headline. */
+.hero { justify-content: center; }
+.hero > .sr-only { padding: 0; }
+
 /* Link entry */
 .field-header, .form-actions {
     display: flex;
@@ -146,8 +150,8 @@ h2 { font-size: 1.375rem; letter-spacing: -.02em; }
 #clearLinks, #closeHelp { flex: none; width: 40px; padding: 0; }
 #clearLinks { margin-right: 4px; }
 #clearLinks:hover { background: #ffffff0b; }
-.form-actions { margin-top: 22px; }
-#queueHint { font-size: .9rem; gap: 8px; color: var(--muted); }
+.form-actions { margin-top: 22px; justify-content: flex-end; }
+#queueHint { font-size: .9rem; gap: 8px; color: var(--muted); margin-inline-end: auto; }
 #queueHint .icon { color: var(--quiet); }
 .over-limit :is(#queueHint, .counter) { color: var(--bad); }
 .notice {

@@ -127,15 +127,14 @@ function uniqueLinks(text) {
     return [...new Set(linkLines(text))];
 }
 
-export function queueSummary(text, touch = false) {
+export function queueSummary(text) {
     const lines = linkLines(text);
     const count = new Set(lines).size;
     const duplicates = lines.length - count;
     const excess = count - MAX_LINKS;
-    let tip = 'Up to 10 links, one per line';
+    let tip = 'Up to 10 links';
     if (excess > 0) tip = 'Remove ' + excess + (excess === 1 ? ' link' : ' links') + ' to continue';
     else if (duplicates) tip = duplicates + (duplicates === 1 ? ' duplicate' : ' duplicates') + ' skipped';
-    else if (count && count < MAX_LINKS) tip = touch ? 'Paste again to add a link' : 'Shift + Enter adds a new line';
     return { count, tip, overLimit: excess > 0 };
 }
 
@@ -434,7 +433,7 @@ function init() {
 
     function updateInput() {
         input.rows = Math.min(input.value.split('\n').length, 5);
-        const { count, tip, overLimit } = queueSummary(input.value, touch.matches);
+        const { count, tip, overLimit } = queueSummary(input.value);
         byId('linkCount').textContent = count + ' / ' + MAX_LINKS;
         if (byId('queueTip').textContent !== tip) byId('queueTip').textContent = tip;
         form.classList.toggle('over-limit', overLimit);
