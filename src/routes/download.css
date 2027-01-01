@@ -60,16 +60,6 @@ button:enabled:active { transform: scale(.97); }
     box-shadow: inset 0 1px 0 #ffffff59, 0 8px 26px -3px #9052ff6b;
 }
 .cta:disabled { cursor: progress; opacity: .88; }
-.spinner {
-    width: 18px;
-    height: 18px;
-    border: 2px solid #1c103855;
-    border-top-color: currentColor;
-    border-radius: 50%;
-    animation: spin .75s linear infinite;
-}
-@keyframes spin { to { transform: rotate(1turn); } }
-
 /* Server state and account */
 .account, #statusPill { display: flex; align-items: center; }
 .account { gap: clamp(12px, 2.3vw, 24px); }
@@ -169,6 +159,7 @@ h2 { font-size: 1.375rem; letter-spacing: -.02em; }
     background: #fb718512;
     border-radius: 12px;
 }
+.notice.info { color: #d5c4ff; border-color: #a78bfa47; background: #a78bfa10; }
 .platforms, .sources { display: flex; align-items: center; justify-content: center; }
 .platforms {
     gap: clamp(15px, 2.5vw, 28px);
@@ -217,30 +208,53 @@ kbd {
     font: .8rem/1.5 ui-monospace, monospace;
 }
 
-/* ====================== Loading + Hamster ======================= */
-.loading { margin-top: 28px; display: flex; flex-direction: column; align-items: center; }
+/* Loading and hamster */
+.is-running .hero, .is-running .platforms { display: none; }
+.is-running .stage { margin-block: auto; max-width: 672px; }
+.run-status, .run-stats, .run-actions { display: flex; align-items: center; }
+.run-status { gap: 36px; padding: 8px 12px; }
+.run-info { flex: 1; min-width: 0; }
+#loaderTitle { font-size: 1.6rem; letter-spacing: -.03em; outline: none; }
+#loaderQuip { min-height: 2lh; color: var(--accent); margin: 2px 0 12px; transition: opacity .25s ease; }
+#loaderQuip.fade { opacity: 0; }
+.run-stats { gap: 12px; color: var(--muted); font-size: .9rem; }
+#loaderElapsed { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+#loaderElapsed::before { content: "·"; margin-right: 12px; }
+#queueSteps { padding: 0; margin: 24px 0 0; border-top: 1px solid var(--line); }
+#queueSteps li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-block: 9px;
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+    font-size: .9rem;
+    font-variant-numeric: tabular-nums;
+}
+#queueSteps span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#queueSteps span:last-child { margin-left: auto; font-size: .8125rem; }
+#queueSteps [aria-current] { color: var(--ink); font-weight: 600; }
+#queueSteps [aria-current] span:last-child { color: var(--accent); }
+#queueSteps [data-state="done"] span:last-child { color: var(--good); }
+#queueSteps [data-state="failed"] span:last-child, #cancelNow { color: var(--bad); }
+.run-actions { justify-content: center; gap: 12px 24px; flex-wrap: wrap; }
+.run-actions button { margin-top: 22px; min-height: 44px; }
 .hamster-stage { position: relative; padding-bottom: 6px; }
 .hamster-glow {
-    position: absolute; left: 50%; bottom: -6px; margin-left: -85px;
-    width: 170px; height: 42px; border-radius: 50%;
-    background: radial-gradient(ellipse, rgba(217, 70, 239, 0.4), transparent 70%);
-    filter: blur(12px);
-    animation: glowPulse 2s ease-in-out infinite;
+    position: absolute;
+    inset: auto -15px -8px;
+    height: 30px;
+    background: radial-gradient(ellipse, #c58aff55, transparent 70%);
+    filter: blur(8px);
 }
-@keyframes glowPulse { 50% { opacity: 0.5; transform: scale(0.92); } }
-.loader-quip {
-    margin-top: 22px; min-height: 24px;
-    font-family: 'JetBrains Mono', monospace; font-size: 14px; color: #d8b4fe;
-    transition: opacity 0.3s ease;
-}
-.loader-quip.fade { opacity: 0; }
-.loader-note { margin-top: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; max-width: 100%; }
-.loader-quip, .loader-note { text-align: center; }
-.loader-elapsed {
-    margin-top: 14px; padding: 5px 13px; border-radius: 999px;
-    font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--muted);
-    border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03);
-    font-variant-numeric: tabular-nums;
+@media (max-width: 560px) {
+    .run-status { flex-direction: column; text-align: center; padding: 4px 0; gap: 20px; }
+    .run-stats { justify-content: center; }
+    .run-actions { gap: 0 12px; }
+    .run-actions button { margin-top: 12px; font-size: .8125rem; }
+    #stopQueue { padding-inline: 9px; }
+    #queueSteps { margin-top: 16px; }
+    #loaderQuip { margin-bottom: 2px; }
 }
 
 /* Wheel & Hamster, the legend himself (uiverse-style, untouched physics) */
@@ -535,7 +549,7 @@ kbd {
 }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
-    .loader-quip.fade { opacity: 1; }
+    #loaderQuip.fade { opacity: 1; }
 }
 @media (forced-colors: active) {
     .input-wrap:focus-within { outline: 2px solid Highlight; }

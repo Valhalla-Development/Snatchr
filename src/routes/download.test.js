@@ -157,7 +157,7 @@ test('explicit cancellation stops polling and deletes the job even during a dela
         throw new TypeError('unreachable');
     }, () => new Promise(resolve => { release = resolve; started(); }));
     await pending;
-    await task.cancel();
+    assert.equal(await task.cancel(), false);
     release();
     await assert.rejects(task.result, { name: 'AbortError' });
     assert.deepEqual(calls, [[page + 'download', 'POST'], [page + 'jobs/' + jobId, 'DELETE']]);
@@ -188,4 +188,36 @@ test('validation reports the physical line without echoing the link', () => {
     const text = '\nhttps://example.org/first\r\n \r\nhttps://example.org/first\nfile:///private';
     assert.throws(() => parseQueue(text), error => error.message.includes('line 5.') && !error.message.includes('private'));
     assert.throws(() => parseQueue('\n  '), /Paste a video or audio link/);
+});
+
+test('only accepted jobs enable immediate cancellation and overlapping cancels share one DELETE', async () => {
+    let release;
+    const waiting = new Promise(resolve => { release = resolve; });
+    let confirm;
+    const enabled = new Promise(resolve => { confirm = resolve; });
+    const calls = [];
+    const task = startDownload(page, source, async (url, options) => {
+        calls.push(options.method);
+        if (options.method === 'POST') return accepted();
+        return new Response(null, { status: 204 });
+    }, () => waiting, confirm);
+    await enabled;
+    assert.deepEqual(await Promise.all([task.cancel(), task.cancel()]), [true, true]);
+    release();
+    await assert.rejects(task.result, { name: 'AbortError' });
+    assert.deepEqual(calls, ['POST', 'DELETE']);
+
+    const sync = startDownload(page, source, async () => Response.json({ success: true }),
+        immediate, () => assert.fail('Synchronous result cannot be cancelled'));
+    await sync.result;
+});
+
+test('cancelling a job preserves current and pending links without a raw browser error', async () => {
+    const controller = new AbortController();
+    const links = [source, 'https://example.org/next'];
+    const result = await runQueue(links, async () => {
+        controller.abort();
+        throw new DOMException('Cancelled', 'AbortError');
+    }, controller.signal);
+    assert.deepEqual(result, { remaining: links, errors: [] });
 });

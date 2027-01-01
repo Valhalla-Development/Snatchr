@@ -21,10 +21,11 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Older servers return the result immediately. Only an accepted job may be
 // polled, and only that GET is safe to retry after a network interruption.
-export function startDownload(page, url, send = fetch, wait = delay) {
+export function startDownload(page, url, send = fetch, wait = delay, onAccepted = () => {}) {
     const controller = new AbortController();
     const options = { mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal };
     let job;
+    let cancellation;
 
     async function run() {
         const response = await send(localUrl('download', page), {
@@ -41,6 +42,7 @@ export function startDownload(page, url, send = fetch, wait = delay) {
         }
         // Never follow a supplied Location header or expose the source URL in a poll.
         job = localUrl('jobs/' + pending.job_id, page);
+        onAccepted();
         let interval = 150;
         let failures = 0;
         while (true) {
@@ -62,15 +64,21 @@ export function startDownload(page, url, send = fetch, wait = delay) {
         }
     }
 
-    async function cancel() {
-        controller.abort();
-        if (!job) return;
+    async function removeJob() {
         // Give cancellation a short chance before revoking the session cookie.
         try {
-            await send(job, { ...options, method: 'DELETE', signal: AbortSignal.timeout(1500) });
+            const response = await send(job, { ...options, method: 'DELETE', signal: AbortSignal.timeout(1500) });
+            return response.status === 204;
         } catch {
             // Signing out must still work if the job is already gone or unreachable.
+            return false;
         }
+    }
+    function cancel() {
+        controller.abort();
+        // Cancel and sign out can overlap. Both should wait on the same DELETE.
+        if (job) cancellation ??= removeJob();
+        return cancellation;
     }
     return { result: run().finally(() => { job = undefined; }), cancel };
 }
@@ -134,6 +142,7 @@ export async function runQueue(urls, processLink, signal) {
             await processLink(url, index);
         } catch (error) {
             remaining.push(url);
+            if (signal.aborted && error.name === 'AbortError') continue;
             const prefix = urls.length > 1 ? (index + 1) + '. ' + new URL(url).hostname + ' · ' : '';
             const reason = error instanceof TypeError
                 ? 'Cannot reach the server. Check the connection and try again.'
@@ -174,6 +183,8 @@ function init() {
     const preview = byId('preview');
     const history = [];
     const stop = byId('stopQueue');
+    const cancel = byId('cancelNow');
+    const steps = byId('queueSteps');
     const login = byId('signInForm');
     const token = byId('token');
     const signOut = byId('signOut');
@@ -182,6 +193,7 @@ function init() {
     let selected;
     let queue;
     let activeRequest;
+    let cancelling;
 
     function updateSession({ required, authenticated }) {
         signOut.hidden = !required || !authenticated;
@@ -320,7 +332,9 @@ function init() {
             guide.showModal();
         } else if (event.key === '/') {
             event.preventDefault();
-            (login.hidden ? input : token).focus();
+            if (!login.hidden) token.focus();
+            else if (!loading.hidden) byId('loaderTitle').focus();
+            else input.focus();
         }
     });
 
@@ -371,8 +385,9 @@ function init() {
         byId('loaderQuip').classList.remove('fade');
     }
 
-    function showNotice(message) {
+    function showNotice(message, info = false) {
         // Server messages and filenames are untrusted text, including in history.
+        notice.classList.toggle('info', info);
         notice.textContent = message;
         notice.hidden = !message;
     }
@@ -465,6 +480,39 @@ function init() {
         stop.disabled = true;
         stop.textContent = 'Stopping after this file…';
     });
+
+    cancel.addEventListener('click', () => {
+        if (!activeRequest || cancel.disabled || cancel.hidden) return;
+        stop.disabled = cancel.disabled = true;
+        cancel.textContent = 'Cancelling…';
+        queue.abort();
+        cancelling = activeRequest.cancel();
+    });
+
+    // Only show hostnames. Link paths and query strings can contain private data.
+    function prepareSteps(urls) {
+        steps.replaceChildren();
+        steps.hidden = urls.length === 1;
+        if (steps.hidden) return;
+        urls.forEach((url, index) => {
+            const row = document.createElement('li');
+            const name = document.createElement('span');
+            const status = document.createElement('span');
+            name.textContent = (index + 1) + '. ' + new URL(url).hostname;
+            status.textContent = 'Waiting';
+            row.append(name, status);
+            steps.append(row);
+        });
+    }
+
+    function markStep(index, state, label) {
+        const row = steps.children[index];
+        if (!row) return;
+        row.dataset.state = state;
+        if (state === 'running') row.setAttribute('aria-current', 'step');
+        else row.removeAttribute('aria-current');
+        row.lastElementChild.textContent = label;
+    }
 
     let copyTimer;
     byId('copyLink').addEventListener('click', async () => {
@@ -571,18 +619,25 @@ function init() {
         input.readOnly = busy;
         byId('clearLinks').disabled = byId('restoreLink').disabled = submit.disabled = paste.disabled = busy;
         form.setAttribute('aria-busy', String(busy));
-        byId('busyLabel').hidden = loading.hidden = !busy;
-        byId('idleLabel').hidden = busy;
+        document.querySelector('.shell').classList.toggle('is-running', busy);
+        form.hidden = busy;
+        loading.hidden = !busy;
+        cancel.hidden = true;
         if (busy) {
+            cancelling = undefined;
             stop.textContent = 'Stop after this file';
-            stop.disabled = false;
+            cancel.textContent = 'Cancel now';
+            stop.disabled = cancel.disabled = false;
             clearResult();
             showNotice('');
             renderHistory();
             startQuips();
             startElapsed();
+            byId('loaderTitle').focus({ preventScroll: true });
             loading.scrollIntoView({ block: 'nearest' });
         } else {
+            steps.replaceChildren();
+            byId('queueProgress').textContent = '';
             stopQuips();
             stopElapsed();
             syncBusyLayout();
@@ -590,8 +645,13 @@ function init() {
     }
 
     async function download(url) {
-        activeRequest = startDownload(location.href, url);
-        const response = await activeRequest.result;
+        // Synchronous servers don't expose a job to cancel.
+        activeRequest = startDownload(location.href, url, fetch, delay, () => {
+            cancel.hidden = false;
+        });
+        const response = await activeRequest.result.finally(() => {
+            if (!cancelling) cancel.hidden = true;
+        });
         if (response.status === 401) {
             queue.abort();
             updateSession({ required: true, authenticated: false });
@@ -626,12 +686,23 @@ function init() {
 
         const current = new AbortController();
         queue = current;
+        prepareSteps(urls);
         setBusy(true);
+        let summary;
+        let cancellation;
         try {
-            const { remaining, errors } = await runQueue(urls, async (url, index) => {
+            summary = await runQueue(urls, async (url, index) => {
                 stop.hidden = index + 1 === urls.length;
                 byId('queueProgress').textContent = (index + 1) + ' of ' + urls.length + ' · ' + new URL(url).hostname;
-                const item = await download(url);
+                markStep(index, 'running', 'Downloading');
+                let item;
+                try {
+                    item = await download(url);
+                    markStep(index, 'done', 'Ready');
+                } catch (error) {
+                    if (!cancelling) markStep(index, 'failed', 'Failed');
+                    throw error;
+                }
                 if (current !== queue) return;
                 const duplicate = history.findIndex(previous => previous.file === item.file);
                 if (duplicate >= 0) history.splice(duplicate, 1);
@@ -639,21 +710,29 @@ function init() {
                 if (history.length > MAX_LINKS) history.pop();
                 renderHistory();
             }, current.signal);
-            if (current !== queue) return;
-            setLinks(remaining.join('\n'));
-            if (remaining.length && urls.length > 1) {
-                errors.push('Unfinished links are in the field above. Submit again to retry.');
-            }
-            showNotice(errors.join('\n'));
-            if (!workspace.hidden) {
-                if (remaining.length < urls.length && !selected && history.length) showResult(history[0]);
-                if (remaining.length) input.focus();
-            }
+            if (current === queue && cancelling) cancellation = await cancelling;
         } finally {
             if (current === queue) {
-                activeRequest = undefined;
+                activeRequest = cancelling = undefined;
                 setBusy(false);
             }
+        }
+        if (current !== queue) return;
+        queue = undefined;
+        const { remaining, errors } = summary;
+        setLinks(remaining.join('\n'));
+        if (cancellation === false) errors.push('Stopped waiting. The server may still finish the current file.');
+        const stopped = remaining.length > 0 && current.signal.aborted && !errors.length;
+        if (stopped) {
+            errors.push(cancellation ? 'Download cancelled. Unfinished links are ready to retry.'
+                                     : 'Queue stopped. Unfinished links are ready to retry.');
+        } else if (remaining.length && urls.length > 1) {
+            errors.push('Unfinished links are in the field above. Submit again to retry.');
+        }
+        showNotice(errors.join('\n'), stopped);
+        if (!workspace.hidden) {
+            if (remaining.length < urls.length && !selected && history.length) showResult(history[0]);
+            if (remaining.length) input.focus();
         }
     });
 }

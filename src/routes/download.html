@@ -89,8 +89,7 @@
                         <span id="queueTip" role="status">Up to 10 links, one per line</span>
                     </p>
                     <button type="submit" id="downloadBtn" class="cta">
-                        <span class="cta-inner" id="busyLabel" hidden><span class="spinner"></span>Snatching…</span>
-                        <span class="cta-inner" id="idleLabel">
+                        <span class="cta-inner">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m14 2-11 12h8l-1 8 11-12h-8Z"/></svg>
                             <span id="submitText">Snatch it</span>
                         </span>
@@ -100,33 +99,44 @@
             <p id="notice" class="notice" role="alert" hidden></p>
 
             <!-- Loading state -->
-            <div id="loading" class="loading" hidden>
-                <div class="hamster-stage">
-                    <div aria-label="Orange and tan hamster running in a metal wheel" role="img" class="wheel-and-hamster">
-                        <div class="wheel"></div>
-                        <div class="hamster">
-                            <div class="hamster__body">
-                                <div class="hamster__head">
-                                    <div class="hamster__ear"></div>
-                                    <div class="hamster__eye"></div>
-                                    <div class="hamster__nose"></div>
+            <section id="loading" class="loading" aria-labelledby="loaderTitle" hidden>
+                <div class="run-status">
+                    <div class="hamster-stage">
+                        <div aria-label="Orange and tan hamster running in a metal wheel" role="img" class="wheel-and-hamster">
+                            <div class="wheel"></div>
+                            <div class="hamster">
+                                <div class="hamster__body">
+                                    <div class="hamster__head">
+                                        <div class="hamster__ear"></div>
+                                        <div class="hamster__eye"></div>
+                                        <div class="hamster__nose"></div>
+                                    </div>
+                                    <div class="hamster__limb hamster__limb--fr"></div>
+                                    <div class="hamster__limb hamster__limb--fl"></div>
+                                    <div class="hamster__limb hamster__limb--br"></div>
+                                    <div class="hamster__limb hamster__limb--bl"></div>
+                                    <div class="hamster__tail"></div>
                                 </div>
-                                <div class="hamster__limb hamster__limb--fr"></div>
-                                <div class="hamster__limb hamster__limb--fl"></div>
-                                <div class="hamster__limb hamster__limb--br"></div>
-                                <div class="hamster__limb hamster__limb--bl"></div>
-                                <div class="hamster__tail"></div>
                             </div>
+                            <div class="spoke"></div>
                         </div>
-                        <div class="spoke"></div>
+                        <div class="hamster-glow"></div>
                     </div>
-                    <div class="hamster-glow"></div>
+                    <div class="run-info">
+                        <h2 id="loaderTitle" tabindex="-1">Snatching…</h2>
+                        <p id="loaderQuip">Feeding the hamster…</p>
+                        <div class="run-stats">
+                            <span id="queueProgress" role="status"></span>
+                            <span id="loaderElapsed">0s</span>
+                        </div>
+                    </div>
                 </div>
-                <div id="loaderQuip" class="loader-quip">Feeding the hamster…</div>
-                <p class="loader-note" id="queueProgress" role="status"></p>
-                <div id="loaderElapsed" class="loader-elapsed">0s</div>
-                <button class="text-btn" type="button" id="stopQueue" hidden>Stop after this file</button>
-            </div>
+                <div class="run-actions">
+                    <button class="secondary" type="button" id="stopQueue" hidden>Stop after this file</button>
+                    <button class="text-btn" type="button" id="cancelNow" hidden>Cancel now</button>
+                </div>
+                <ol id="queueSteps" aria-label="Download queue"></ol>
+            </section>
 
             <!-- Result -->
             <section id="result" class="result panel panel-success" aria-labelledby="resultTitle" hidden>
@@ -238,7 +248,7 @@
             </button>
         </div>
         <h3>Queue a batch</h3>
-        <p>Paste up to 10 links, one per line. Use Add link to append from the clipboard. Snatchr skips duplicates and keeps unfinished links for retry.</p>
+        <p>Paste up to 10 links, one per line. Use Add link to append from the clipboard. Snatchr skips duplicates. Cancelling a job stops the queue and keeps unfinished links for retry.</p>
         <h3>Keep your files</h3>
         <p>Choose Download file to keep a copy. Reloading clears this tab’s history. Server files can expire. Protected links require sign-in.</p>
         <h3>Keyboard shortcuts</h3>
