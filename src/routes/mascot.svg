@@ -1,0 +1,60 @@
+<svg class="mascot" viewBox="0 0 320 218" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+        <radialGradient id="fur" cx=".43" cy=".25" r=".75">
+            <stop stop-color="#ffda88"/><stop offset=".55" stop-color="#ffac51"/><stop offset="1" stop-color="#e47238"/>
+        </radialGradient>
+        <linearGradient id="cream" x2="0" y2="1">
+            <stop stop-color="#fffceb"/><stop offset="1" stop-color="#ffddb9"/>
+        </linearGradient>
+        <linearGradient id="phones" x2=".7" y2="1">
+            <stop stop-color="#e8d9ff"/><stop offset=".32" stop-color="#b38aff"/><stop offset=".76" stop-color="#8156ef"/><stop offset="1" stop-color="#5534ae"/>
+        </linearGradient>
+        <path id="star" d="M0-13Q1-2 10 0Q1 2 0 13Q-1 2-10 0Q-1-2 0-13"/>
+        <g id="ear">
+            <path fill="url(#fur)" d="M80 104C41 99 38 41 74 35C98 30 114 48 115 72Z"/>
+            <path fill="#f78b84" stroke="#bf5946" stroke-width="3" d="M77 85C58 77 60 50 78 51Q97 51 97 73Z"/>
+            <path fill="none" stroke="#ffe7aa" stroke-width="5" d="M56 60Q60 43 77 41"/>
+        </g>
+        <g id="cup">
+            <rect fill="#483575" x="40" y="96" width="40" height="70" rx="18"/>
+            <rect fill="url(#phones)" x="32" y="102" width="32" height="60" rx="15"/>
+            <path fill="none" stroke="#eadaff" stroke-width="4" d="M40 125V117Q40 111 47 110"/>
+        </g>
+        <g id="eye">
+            <ellipse rx="12.5" ry="15" fill="#321d32"/>
+            <ellipse cy="8" rx="7" ry="4.5" fill="#77453d"/>
+            <circle cx="-4" cy="-6" r="4.8" fill="#fff"/><circle cx="5.5" cy="5" r="2.2" fill="#fff"/>
+        </g>
+        <g id="paw">
+            <path fill="url(#cream)" d="M85 201C77 195 83 176 100 175C119 174 127 190 120 201C117 206 110 207 106 204Q99 210 92 204Q88 205 85 201Z"/>
+            <path fill="none" stroke="#da987e" stroke-width="2.6" d="M92 202Q90 198 92 194M106 204Q108 199 106 194"/>
+        </g>
+    </defs>
+    <g class="tunes">
+        <use href="#star" x="44" y="43" fill="#ffd572"/>
+        <use href="#star" x="286" y="90" fill="#ffd572"/>
+        <use href="#star" transform="translate(20 151) scale(.55)" fill="#91f3ed"/>
+        <path fill="#cdacff" d="M259 24l26-8v27c0 9-16 12-16 3q0-6 11-7V25l-16 5v19c0 9-16 12-16 3q0-6 11-7Z" transform="rotate(12 265 34)"/>
+        <path fill="#9a88ff" d="M12 78V57q9 6 10 12l-6-3v15c0 8-14 9-14 2q0-5 10-5Z" transform="rotate(-15 12 80)"/>
+        <circle cx="310" cy="132" r="3" fill="#d190ff"/><circle cx="83" cy="16" r="2.5" fill="#ad94ff"/>
+    </g>
+    <g stroke="#301c38" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <path fill="url(#phones)" d="M48 125C48-35 272-35 272 125H254C250-9 70-9 66 125Z"/>
+        <path fill="none" stroke="#f6e4ff" stroke-width="4" d="M110 23Q157-3 207 22"/>
+        <use href="#ear"/><use href="#ear" transform="translate(320) scale(-1 1)"/>
+        <use href="#cup" transform="rotate(8 55 132)"/><use href="#cup" transform="translate(320) scale(-1 1) rotate(8 55 132)"/>
+        <path fill="url(#fur)" d="M88 190C61 180 55 151 67 126Q70 55 138 47Q134 41 137 35Q150 35 157 42Q164 31 178 32L175 44Q245 50 253 126C265 151 259 180 232 190Z"/>
+        <path fill="url(#cream)" stroke="none" d="M90 187Q67 177 65 151C83 129 113 147 132 128C147 111 173 111 188 128C207 147 237 129 255 151Q253 177 230 187Z"/>
+        <path fill="none" stroke="#ffe19a" stroke-width="6" d="M88 92Q97 72 118 65M125 62L129 61"/>
+        <path fill="none" stroke="#b26537" stroke-width="4" d="M103 94Q108 89 116 91M204 91Q212 89 217 94"/>
+        <g stroke="none">
+            <g class="eyes"><use href="#eye" x="114" y="120"/><use href="#eye" x="206" y="120"/></g>
+            <ellipse cx="94" cy="147" rx="14" ry="8" fill="#ffa3a0"/><ellipse cx="226" cy="147" rx="14" ry="8" fill="#ffa3a0"/>
+        </g>
+        <path fill="#52263d" stroke-width="3" d="M146 148Q148 169 160 169Q172 169 174 148L160 142Z"/>
+        <path fill="#ff9199" stroke="none" d="M151 159Q159 152 169 159Q160 176 151 159"/>
+        <path fill="#fff8e7" stroke-width="3.6" d="M138 142Q146 155 160 142Q174 155 182 142"/>
+        <path fill="#743d40" stroke-width="3" d="M153 135C153 131 167 131 167 135Q160 146 153 135Z"/>
+        <use href="#paw"/><use href="#paw" transform="translate(320) scale(-1 1)"/>
+    </g>
+</svg>

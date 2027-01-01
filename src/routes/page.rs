@@ -4,6 +4,7 @@ use axum::{
     http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY},
     response::{Html, IntoResponse, Response},
 };
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 /*
@@ -17,6 +18,19 @@ pub async fn download_page(State(state): State<AppState>) -> Response {
 }
 
 // Embed both pages so local and Docker builds only need the server binary at runtime.
+// Assemble static assets once. Only the CSP nonce changes between requests.
+fn page_template(html: &str) -> String {
+    html.replace("/* SHARED_CSS */", include_str!("shared.css"))
+        .replace("<!-- BRAND -->", include_str!("brand.svg"))
+        .replace("<!-- MASCOT -->", include_str!("mascot.svg"))
+}
+
+static DOWNLOAD: LazyLock<String> = LazyLock::new(|| {
+    page_template(include_str!("download.html"))
+        .replace("/* SNATCHR_JS */", include_str!("download.js"))
+});
+static API_ONLY: LazyLock<String> = LazyLock::new(|| page_template(include_str!("api_only.html")));
+
 fn render_page(enabled: bool) -> Response {
     let nonce = Uuid::new_v4().simple();
     let policy = format!(
@@ -24,11 +38,7 @@ fn render_page(enabled: bool) -> Response {
          script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:; \
          media-src 'self'; connect-src 'self'"
     );
-    let page = if enabled {
-        include_str!("download.html").replace("/* SNATCHR_JS */", include_str!("download.js"))
-    } else {
-        include_str!("api_only.html").to_owned()
-    };
+    let page = if enabled { &DOWNLOAD } else { &API_ONLY };
 
     (
         [
@@ -57,6 +67,8 @@ mod tests {
         let disabled = body(render_page(false)).await;
 
         assert!(enabled.contains(r#"id="downloadForm""#));
+        assert!(disabled.contains(r#"class="mascot""#));
+        assert!(disabled.contains("prefers-reduced-motion"));
         assert!(disabled.contains("POST /download"));
         assert!(disabled.contains("GET /jobs/{job_id}"));
         assert!(disabled.contains("DELETE /jobs/{job_id}"));

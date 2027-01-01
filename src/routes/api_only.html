@@ -3,128 +3,67 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0a0912">
     <title>Snatchr | API Only Mode</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
     <style nonce="__NONCE__">
-        :root {
-            --bg: #05050a;
-            --border: rgba(255, 255, 255, 0.09);
-            --text: #f4f4f8;
-            --muted: rgba(235, 235, 245, 0.72);
-            --violet: #8b5cf6;
-            --fuchsia: #d946ef;
-            --cyan: #22d3ee;
-            --amber: #fbbf24;
+        /* SHARED_CSS */
+        .stage { padding-block: 12px 56px; }
+        .mascot { width: 28%; margin-bottom: -2.5%; }
+        .card { color: var(--muted); font-size: .95rem; }
+        dl { margin-block: 24px; }
+        dl > div {
+            display: grid;
+            grid-template-columns: 41% 1fr;
+            gap: 12px;
+            padding-block: 14px;
+            border-block-start: 1px solid var(--line);
         }
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        html { color-scheme: dark; }
-        body {
-            min-height: 100vh;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 24px;
-            background: var(--bg);
-            color: var(--text);
-            font-family: 'Inter', system-ui, sans-serif;
-            overflow-x: hidden;
-        }
-        .aurora {
-            position: fixed; inset: 0; z-index: -2; overflow: hidden;
-            filter: blur(90px) saturate(140%);
-        }
-        .blob { position: absolute; border-radius: 50%; opacity: 0.45; }
-        .b1 { width: 44vw; height: 44vw; left: -10vw; top: -12vw; background: radial-gradient(circle, var(--violet), transparent 65%); animation: drift1 26s ease-in-out infinite alternate; }
-        .b2 { width: 38vw; height: 38vw; right: -8vw; top: 20vh; background: radial-gradient(circle, var(--fuchsia), transparent 65%); animation: drift2 32s ease-in-out infinite alternate; }
-        .b3 { width: 34vw; height: 34vw; left: 28vw; bottom: -14vw; background: radial-gradient(circle, var(--cyan), transparent 65%); animation: drift3 38s ease-in-out infinite alternate; }
-        @keyframes drift1 { to { transform: translate(9vw, 7vh) scale(1.15); } }
-        @keyframes drift2 { to { transform: translate(-7vw, -6vh) scale(0.9); } }
-        @keyframes drift3 { to { transform: translate(-5vw, -8vh) scale(1.2); } }
-        .grid-overlay {
-            position: fixed; inset: 0; z-index: -1; pointer-events: none;
-            background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
-            background-size: 34px 34px;
-            mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, black 30%, transparent 100%);
-            -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, black 30%, transparent 100%);
-        }
-        .card {
-            position: relative;
-            width: 100%; max-width: 560px;
-            padding: 40px 36px;
-            border-radius: 24px;
-            border: 1px solid var(--border);
-            background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
-            backdrop-filter: blur(20px);
-            -webkit-backdrop-filter: blur(20px);
-            animation: rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-        }
-        .card::before {
-            content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
-            background: linear-gradient(120deg, rgba(139, 92, 246, 0.55), rgba(217, 70, 239, 0.18) 40%, rgba(34, 211, 238, 0.45));
-            -webkit-mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
-            -webkit-mask-composite: xor;
-            mask-composite: exclude;
-            pointer-events: none;
-        }
-        @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
-        .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
-        .brand-mark {
-            width: 48px; height: 48px; display: grid; place-items: center; font-size: 26px;
-            border-radius: 14px; border: 1px solid var(--border);
-            background: linear-gradient(160deg, rgba(139, 92, 246, 0.35), rgba(34, 211, 238, 0.15));
-            box-shadow: 0 0 28px rgba(139, 92, 246, 0.35);
-        }
-        .brand-name {
-            font-family: 'Space Grotesk', 'Avenir Next', system-ui, sans-serif; font-weight: 700; font-size: 26px; letter-spacing: 0.06em;
-            background: linear-gradient(90deg, #e9d5ff, #a5f3fc);
-            -webkit-background-clip: text; background-clip: text; color: transparent;
-        }
-        .badge {
-            display: inline-flex; align-items: center; gap: 8px;
-            padding: 8px 14px; border-radius: 999px; margin-bottom: 20px;
-            font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
-            color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.35);
-            background: rgba(251, 191, 36, 0.08);
-        }
-        .badge-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 10px var(--amber); }
-        p.lede { color: var(--muted); line-height: 1.6; margin-bottom: 26px; }
-        .endpoints { display: grid; gap: 10px; }
-        .endpoint {
-            display: flex; flex-direction: column; gap: 4px;
-            padding: 14px 16px; border-radius: 14px;
-            border: 1px solid var(--border); background: rgba(255, 255, 255, 0.03);
-            transition: border-color 0.2s ease, transform 0.2s ease;
-        }
-        .endpoint:hover { border-color: rgba(139, 92, 246, 0.5); transform: translateX(4px); }
-        .endpoint code { font-family: 'JetBrains Mono', monospace; font-size: 14px; color: #6ee7b7; }
-        .endpoint span { font-size: 13px; color: var(--muted); }
-        .endpoint code, .hint code { overflow-wrap: anywhere; }
-        @media (max-width: 480px) { body { padding: 12px; } .card { padding: 24px 18px; } }
-        .hint { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
-        .hint code { font-family: 'JetBrains Mono', monospace; background: rgba(255, 255, 255, 0.08); padding: 2px 7px; border-radius: 6px; color: #e9d5ff; }
-        @media (prefers-reduced-motion: reduce) {
-            *, *::before, *::after { animation: none !important; transition: none !important; }
+        code { font: .88em/1.55 ui-monospace, monospace; color: var(--ink); }
+        dt code { color: var(--accent); font-weight: 600; }
+        .hint { border-radius: 12px; padding: 14px 18px; background: var(--inset); }
+        @media (max-width: 760px) {
+            dl > div { grid-template-columns: 1fr; gap: 4px; }
         }
     </style>
 </head>
 <body>
-    <div class="aurora" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
-    <div class="grid-overlay" aria-hidden="true"></div>
-    <main class="card">
-        <div class="brand">
-            <div class="brand-mark">🎬</div>
-            <div class="brand-name">SNATCHR</div>
+    <main class="shell">
+        <header class="topbar">
+            <div class="brand"><!-- BRAND -->Snatchr</div>
+        </header>
+        <div class="stage">
+            <div class="hero">
+                <h1>API-only mode</h1>
+                <!-- MASCOT -->
+            </div>
+            <div class="card">
+                <p>The web interface is disabled. On a protected server, send your bearer token with download, job and file requests.</p>
+                <dl>
+                    <div>
+                        <dt><code>POST /download</code></dt>
+                        <dd>Send one link in the JSON <code>url</code> field. Add <code>Prefer: respond-async</code> to run the download in the background.</dd>
+                    </div>
+                    <div>
+                        <dt><code>GET /jobs/{job_id}</code></dt>
+                        <dd>Check a background download. HTTP 202 means it is still running.</dd>
+                    </div>
+                    <div>
+                        <dt><code>DELETE /jobs/{job_id}</code></dt>
+                        <dd>Cancel a job or forget its result. Cached files stay available.</dd>
+                    </div>
+                    <div>
+                        <dt><code>GET /files/{video_id}/{filename}</code></dt>
+                        <dd>Fetch the file or append <code>?stream=true</code> for playback.</dd>
+                    </div>
+                    <div>
+                        <dt><code>GET /health</code></dt>
+                        <dd>Check server health.</dd>
+                    </div>
+                </dl>
+                <p class="hint">To enable the web interface, set <code>ENABLE_WEB_UI=true</code> and restart.</p>
+            </div>
         </div>
-        <div class="badge"><span class="badge-dot"></span>API-only mode</div>
-        <p class="lede">The web interface is disabled. For a protected server, send your bearer token with download, job and file requests.</p>
-        <div class="endpoints">
-            <div class="endpoint"><code>POST /download</code><span>Send one link in the JSON url field. For a background job, add the Prefer header with the value respond-async.</span></div>
-            <div class="endpoint"><code>GET /jobs/{job_id}</code><span>Check a background download. HTTP 202 means it is still running.</span></div>
-            <div class="endpoint"><code>DELETE /jobs/{job_id}</code><span>Cancel a job or forget its result. Cached files stay available.</span></div>
-            <div class="endpoint"><code>GET /health</code><span>Check server health</span></div>
-            <div class="endpoint"><code>GET /files/{video_id}/{filename}</code><span>Fetch the file or append ?stream=true for playback.</span></div>
-        </div>
-        <div class="hint">To enable the web interface, set <code>ENABLE_WEB_UI=true</code> and restart.</div>
     </main>
 </body>
 </html>

@@ -1,0 +1,10 @@
+<svg width="38" height="38" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+        <linearGradient id="clapper" x1=".25" x2=".7" y2="1">
+            <stop stop-color="#e1c4ff"/><stop offset=".5" stop-color="#b492ff"/><stop offset="1" stop-color="#9272ff"/>
+        </linearGradient>
+    </defs>
+    <path fill="url(#clapper)" d="M3 16H37V32Q37 37 32 37H8Q3 37 3 32ZM3 14L2 9Q1 6 5 5L30 1Q34 0 35 4L36 8Z"/>
+    <path fill="none" stroke="#201533" stroke-width="3" d="M9 4L15 13M20 2L26 11"/>
+    <path fill="#201533" d="M22 18L13 28H19L18 35L27 24H21Z"/>
+</svg>
